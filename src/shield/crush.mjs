@@ -601,7 +601,8 @@ export function relayJson(text) {
 
 const G_NUM = /^([^\s:][^:\n]*):(\d+):(.*)$/;
 const G_PLAIN = /^([^\s:][^:\n]*):(.*)$/;
-const looksLikePath = (p) => /\p{L}/u.test(p) && (!/\s/.test(p) || /[/.]/.test(p));
+const ISO_HOUR_PREFIX = /^\d{4}-\d{2}-\d{2}T\d{2}$/;
+const looksLikePath = (p) => !ISO_HOUR_PREFIX.test(p) && /\p{L}/u.test(p) && (!/\s/.test(p) || /[/.]/.test(p));
 
 const NUM_ROOM = 820;
 

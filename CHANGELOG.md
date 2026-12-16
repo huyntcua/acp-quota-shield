@@ -4,6 +4,14 @@ All notable changes to `codex-acp-shield` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-17
+
+### Fixed
+- **Quota Shield (`src/shield/crush.mjs`)**: Prevent ISO-8601 date-hour prefixes (`YYYY-MM-DDTHH`) in CSV column 1 from being misclassified as `grep` `file:line:` search output, ensuring timestamped metrics CSV tables are summarized with column statistics and outlier preservation.
+
+### Added
+- **Documentation (`docs/CODEX_INTEGRATION.md`)**: End-to-end integration guide for Codex CLI MCP config, multi-profile `codex app-server`, custom ACP agents, cross-core handoff, and GitHub Actions Codex PR reviews.
+
 ## [1.0.0] - 2026-12-17
 
 ### Added

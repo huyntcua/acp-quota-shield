@@ -42,6 +42,19 @@ test('crush: summarizes CSV and Markdown tables with column statistics and keeps
   assert.match(rc.body, /ERROR/);
   assert.deepEqual(splitCsv('a,"b,c",d', ','), ['a', 'b,c', 'd']);
 
+  // Regression: CSV rows starting with ISO-8601 timestamps (containing colons) must be detected as tables, not grep hits
+  const isoCsv = [
+    'timestamp,service,region,p50_ms,p99_ms,status',
+    ...Array.from(
+      { length: 200 },
+      (_, i) =>
+        `2026-12-16T${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00Z,api-gateway,us-east-1,${i === 142 ? 890 : 18 + (i % 4)},${i === 142 ? 4850 : 41 + (i % 7)},${i === 142 ? 'ERROR' : 'OK'}`,
+    ),
+  ].join('\n');
+  const rIso = crush(isoCsv, { command: 'curl -s ts-metrics.csv', tool: 'Bash' });
+  assert.ok(rIso && rIso.kind === 'table', `Expected table kind for ISO-8601 CSV, got ${rIso?.kind}`);
+  assert.match(rIso.body, /ERROR/);
+
   const md = [
     '| id | env | latency | status |',
     '|---|---|---|---|',
