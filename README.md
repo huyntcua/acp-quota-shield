@@ -189,6 +189,8 @@ import { buildHandoff, replayItems, codexItems, claudeLines } from 'codex-acp-sh
 // Or use bridge.buildHandoff({ from: 'claude', to: 'codex', entries, format: 'codex', mask: true })
 ```
 
+See [docs/CODEX_INTEGRATION.md](docs/CODEX_INTEGRATION.md) for complete Codex CLI, multi-profile `codex app-server`, custom ACP adapter, and GitHub Actions Codex PR review recipes.
+
 ---
 
 ## Security & Operational Design
@@ -206,7 +208,7 @@ See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 ## Roadmap
 
 - [ ] Publish to npm under `codex-acp-shield`
-- [ ] Native `CSV` vs `grep` disambiguation when column 1 contains ISO-8601 timestamps
+- [x] Native `CSV` vs `grep` disambiguation when column 1 contains ISO-8601 timestamps (fixed in `v1.0.1`)
 - [ ] First-class `codex` hook / middleware plugin integration when Codex CLI exposes tool-output hooks
 - [ ] Streaming chunk compressor for very large (>16 MiB) build logs
 - [ ] Additional tested ACP adapter profiles (Goose, Zed ACP agents)
