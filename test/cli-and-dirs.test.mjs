@@ -115,14 +115,19 @@ test('CLI mcp-bridge: bridges stdio JSON-RPC to loopback HTTP MCP and rejects re
 test('dirs stall guard & createBridge facade', async () => {
   resetGates();
   let release;
-  const hung = guarded('/tmp/test-stall-a', () => new Promise((r) => { release = r; }), { ms: 60 });
-  await assert.rejects(hung, (e) => e instanceof DiskStall && isStall(e));
-  assert.equal(isStalled('/tmp/test-stall-a'), true);
-  await assert.rejects(guarded('/tmp/test-stall-b', async () => 'fast', { ms: 60 }), isStall);
-  release?.();
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(isStalled('/tmp/test-stall-a'), false);
-  resetGates();
+  const keepAlive = setTimeout(() => release?.(), 5000);
+  try {
+    const hung = guarded('/tmp/test-stall-a', () => new Promise((r) => { release = r; }), { ms: 60 });
+    await assert.rejects(hung, (e) => e instanceof DiskStall && isStall(e));
+    assert.equal(isStalled('/tmp/test-stall-a'), true);
+    await assert.rejects(guarded('/tmp/test-stall-b', async () => 'fast', { ms: 60 }), isStall);
+    release?.();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(isStalled('/tmp/test-stall-a'), false);
+  } finally {
+    clearTimeout(keepAlive);
+    resetGates();
+  }
 
   const bridge = createBridge();
   const h = bridge.buildHandoff({
