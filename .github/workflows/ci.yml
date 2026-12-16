@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test & Benchmark (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Verify zero runtime dependencies
+        run: |
+          node -e "const p=require('./package.json'); if (Object.keys(p.dependencies||{}).length) { console.error('Unexpected runtime dependencies:', p.dependencies); process.exit(1); } console.log('Zero dependencies OK');"
+
+      - name: Syntax check
+        run: npm run check:syntax
+
+      - name: Run full offline test suite
+        run: npm test
+
+      - name: Run Quota Shield benchmark & lossless invariants
+        run: npm run bench:check
+
+      - name: Dry-run package archive
+        run: npm pack --dry-run

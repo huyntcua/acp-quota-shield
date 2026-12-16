@@ -1,0 +1,344 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { Slimmer } from '../src/shield/slim.mjs';
+import { serveShieldMcpStdio } from '../src/shield/mcp-server.mjs';
+import { detectInstalledClis } from '../src/bridge/clis.mjs';
+import { handoffNote, handoffText, missedBy } from '../src/bridge/handoff.mjs';
+import { claudeLines, codexItems, replayItems } from '../src/bridge/replay.mjs';
+
+const PKG_PATH = fileURLToPath(new URL('../package.json', import.meta.url));
+const VERSION = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8')).version;
+
+const HELP = `codex-acp-shield v${VERSION}
+Multi-core ACP / Codex bridge + Quota Shield (zero-dependency Node.js CLI)
+
+Usage:
+  codex-acp-shield slim [--strong] [--tool <name>] [--command <cmd>] [--spill-dir <dir>] [--stats]
+      Compress tool output read from stdin and print the result to stdout.
+
+  codex-acp-shield run [--strong] [--spill-dir <dir>] [--stats] -- <command...>
+      Run a command, compress stdout/stderr with Quota Shield, and preserve exit code.
+
+  codex-acp-shield hook [--strong] [--spill-dir <dir>] [--stats-file <file>]
+      Drop-in PostToolUse hook for Claude Code (reads hook JSON from stdin).
+
+  codex-acp-shield mcp [--strong | --no-strong] [--spill-dir <dir>] [--stats-file <file>] [--no-exec]
+      Start the Quota Shield MCP stdio server (for Codex CLI, Claude Code, OpenCode, Cline, Cursor).
+
+  codex-acp-shield mcp-bridge <http-mcp-url>
+      Bridge line-delimited stdio JSON-RPC to a loopback/HTTPS HTTP MCP server.
+
+  codex-acp-shield detect [--json]
+      Detect installed coding-agent CLIs (Codex, Claude, Copilot, Antigravity, OpenCode, Gemini).
+
+  codex-acp-shield handoff --from <core> --to <core> --in <transcript.jsonl> [--format text|codex|claude] [--mask]
+      Convert a portable JSONL transcript into a cross-core handoff payload or native replay format.
+
+  codex-acp-shield stats --file <stats.json> [--range 24h|7d|30d|all]
+      Display cumulative Quota Shield savings from a stats JSON file.
+`;
+
+function parseFlags(argv) {
+  const flags = {};
+  const rest = [];
+  let afterDash = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (afterDash) {
+      rest.push(a);
+      continue;
+    }
+    if (a === '--') {
+      afterDash = true;
+      continue;
+    }
+    if (a.startsWith('--no-')) {
+      flags[a.slice(5)] = false;
+      continue;
+    }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      if (eq > 0) {
+        flags[a.slice(2, eq)] = a.slice(eq + 1);
+      } else {
+        const key = a.slice(2);
+        const next = argv[i + 1];
+        if (next && !next.startsWith('-')) {
+          flags[key] = next;
+          i++;
+        } else {
+          flags[key] = true;
+        }
+      }
+      continue;
+    }
+    rest.push(a);
+  }
+  return { flags, rest };
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function defaultSpillDir(flags) {
+  return typeof flags['spill-dir'] === 'string' && flags['spill-dir']
+    ? path.resolve(flags['spill-dir'])
+    : path.join(os.tmpdir(), 'codex-acp-shield-spill');
+}
+
+async function cmdSlim(argv) {
+  const { flags } = parseFlags(argv);
+  const input = await readStdin();
+  const strong = Boolean(flags.strong);
+  const spillDir = strong ? defaultSpillDir(flags) : null;
+  const toolName = typeof flags.tool === 'string' ? flags.tool : 'Bash';
+  const command = typeof flags.command === 'string' ? flags.command : '';
+  const slimmer = new Slimmer({ dir: spillDir, file: typeof flags['stats-file'] === 'string' ? flags['stats-file'] : null });
+  const isMcp = toolName.startsWith('mcp__');
+  const res = slimmer.apply(
+    {
+      tool_name: toolName,
+      tool_input: command ? { command } : {},
+      tool_response: isMcp ? [{ type: 'text', text: input }] : input,
+      session_id: 'cli',
+    },
+    { botId: 'cli', strong },
+  );
+  slimmer.flush();
+  const output = res ? (isMcp ? res.output.map((b) => b.text).join('\n') : String(res.output)) : input;
+  process.stdout.write(output);
+  if (flags.stats) {
+    const saved = res ? res.saved : 0;
+    const pct = input.length ? ((saved / input.length) * 100).toFixed(1) : '0.0';
+    process.stderr.write(`\n[quota-shield] ${input.length} -> ${output.length} chars (saved ${saved}, ${pct}%)\n`);
+  }
+}
+
+async function cmdRun(argv) {
+  const dashIdx = argv.indexOf('--');
+  const flagPart = dashIdx >= 0 ? argv.slice(0, dashIdx) : [];
+  const cmdPart = dashIdx >= 0 ? argv.slice(dashIdx + 1) : argv;
+  const { flags } = parseFlags(flagPart);
+  if (!cmdPart.length) {
+    process.stderr.write('Error: provide a command after `--` (example: codex-acp-shield run --strong -- npm test)\n');
+    process.exit(2);
+  }
+  const strong = Boolean(flags.strong);
+  const spillDir = strong ? defaultSpillDir(flags) : null;
+  const slimmer = new Slimmer({ dir: spillDir, file: typeof flags['stats-file'] === 'string' ? flags['stats-file'] : null });
+
+  const child = spawn(cmdPart[0], cmdPart.slice(1), { stdio: ['inherit', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
+  child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+
+  const code = await new Promise((resolve) => {
+    child.once('error', (err) => {
+      stderr += err.message + '\n';
+      resolve(127);
+    });
+    child.once('close', (c) => resolve(c ?? 1));
+  });
+
+  const commandStr = cmdPart.join(' ');
+  const res = slimmer.apply(
+    { tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: { stdout, stderr }, session_id: 'run' },
+    { botId: 'run', strong },
+  );
+  slimmer.flush();
+
+  const outStdout = res ? res.output.stdout : stdout;
+  const outStderr = res ? res.output.stderr : stderr;
+  if (outStdout) process.stdout.write(outStdout);
+  if (outStderr) process.stderr.write(outStderr);
+  if (flags.stats) {
+    const before = stdout.length + stderr.length;
+    const saved = res ? res.saved : 0;
+    const pct = before ? ((saved / before) * 100).toFixed(1) : '0.0';
+    process.stderr.write(`[quota-shield] ${before} -> ${before - saved} chars (saved ${saved}, ${pct}%)\n`);
+  }
+  process.exit(code);
+}
+
+async function cmdHook(argv) {
+  const { flags } = parseFlags(argv);
+  const raw = (await readStdin()).trim();
+  if (!raw) return;
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    process.stderr.write('Invalid JSON hook payload on stdin.\n');
+    process.exit(2);
+  }
+  const strong = Boolean(flags.strong);
+  const spillDir = strong ? defaultSpillDir(flags) : null;
+  const slimmer = new Slimmer({ dir: spillDir, file: typeof flags['stats-file'] === 'string' ? flags['stats-file'] : null });
+  const res = slimmer.apply(payload, { botId: payload.session_id || 'hook', strong });
+  slimmer.flush();
+  if (!res) return;
+  const isMcp = String(payload.tool_name || '').startsWith('mcp__');
+  const reply = isMcp
+    ? { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedMCPToolOutput: res.output } }
+    : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedOutput: res.output }, saved: res.saved, before: res.before, by: res.by };
+  process.stdout.write(JSON.stringify(reply) + '\n');
+}
+
+function cmdMcp(argv) {
+  const { flags } = parseFlags(argv);
+  serveShieldMcpStdio({
+    spillDir: defaultSpillDir(flags),
+    statsFile: typeof flags['stats-file'] === 'string' ? flags['stats-file'] : null,
+    strong: flags.strong !== false,
+    allowExec: flags.exec !== false,
+  });
+}
+
+function cmdMcpBridge(argv) {
+  const target = argv[0];
+  if (!target) {
+    process.stderr.write('Usage: codex-acp-shield mcp-bridge <http-mcp-url>\n');
+    process.exit(2);
+  }
+  let parsed;
+  try {
+    parsed = new URL(target);
+  } catch {
+    process.stderr.write('Invalid URL.\n');
+    process.exit(2);
+  }
+  const allowed = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'));
+  if (!allowed) {
+    process.stderr.write('Refusing insecure non-loopback HTTP URL. Use http://127.0.0.1, http://localhost, or https://.\n');
+    process.exit(2);
+  }
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const out = (s) => process.stdout.write(s + '\n');
+  let inFlight = 0;
+  let closed = false;
+  const maybeExit = () => {
+    if (closed && inFlight === 0) process.exit(0);
+  };
+  rl.on('line', async (line) => {
+    if (!line.trim()) return;
+    inFlight++;
+    let id;
+    try {
+      id = JSON.parse(line).id;
+    } catch {}
+    try {
+      const r = await fetch(parsed.href, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: line,
+      });
+      const t = (await r.text()).trim();
+      if (t) out(t);
+    } catch (e) {
+      if (id !== undefined && id !== null) {
+        out(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: e?.message || String(e) } }));
+      }
+    } finally {
+      inFlight--;
+      maybeExit();
+    }
+  });
+  rl.on('close', () => {
+    closed = true;
+    maybeExit();
+  });
+}
+
+async function cmdDetect(argv) {
+  const { flags } = parseFlags(argv);
+  const rows = await detectInstalledClis(process.env);
+  if (flags.json) {
+    process.stdout.write(JSON.stringify(rows, null, 2) + '\n');
+    return;
+  }
+  for (const r of rows) {
+    const status = r.installed ? `installed (${r.version || 'unknown'}) — ${r.bin}` : 'not found';
+    process.stdout.write(`${r.id.padEnd(12)} [${r.protocol.padEnd(16)}] ${status}\n`);
+  }
+}
+
+async function cmdHandoff(argv) {
+  const { flags } = parseFlags(argv);
+  const from = typeof flags.from === 'string' ? flags.from : 'claude';
+  const to = typeof flags.to === 'string' ? flags.to : 'codex';
+  const format = typeof flags.format === 'string' ? flags.format : 'text';
+  const mask = Boolean(flags.mask);
+  const raw = typeof flags.in === 'string' ? fs.readFileSync(flags.in, 'utf8') : await readStdin();
+  const entries = raw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l, idx) => {
+      const e = JSON.parse(l);
+      if (e.seq === undefined) e.seq = idx + 1;
+      if (e.ts === undefined) e.ts = Date.now();
+      return e;
+    });
+  const missed = missedBy(to, entries, 0, Infinity, true);
+  if (format === 'codex') {
+    const rep = replayItems(missed, { mask });
+    process.stdout.write(JSON.stringify({ note: handoffNote({ from, to, native: true }), items: codexItems(rep.items) }, null, 2) + '\n');
+  } else if (format === 'claude') {
+    const rep = replayItems(missed, { mask });
+    const lines = claudeLines(rep.items, {
+      sessionId: typeof flags['session-id'] === 'string' ? flags['session-id'] : 'handoff-session',
+      cwd: typeof flags.cwd === 'string' ? flags.cwd : process.cwd(),
+      model: typeof flags.model === 'string' ? flags.model : 'claude-sonnet',
+    });
+    process.stdout.write(lines.join('\n') + '\n');
+  } else {
+    const h = handoffText(missed);
+    process.stdout.write(handoffNote({ from, to, body: h.text }) + '\n');
+  }
+}
+
+function cmdStats(argv) {
+  const { flags } = parseFlags(argv);
+  if (typeof flags.file !== 'string' || !flags.file) {
+    process.stderr.write('Usage: codex-acp-shield stats --file <stats.json> [--range 24h|7d|30d|all]\n');
+    process.exit(2);
+  }
+  const slimmer = new Slimmer({ file: flags.file });
+  const range = typeof flags.range === 'string' ? flags.range : 'all';
+  process.stdout.write(JSON.stringify(slimmer.report(range), null, 2) + '\n');
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
+  process.stdout.write(HELP);
+} else if (cmd === '--version' || cmd === '-v') {
+  process.stdout.write(`${VERSION}\n`);
+} else if (cmd === 'slim') {
+  await cmdSlim(rest);
+} else if (cmd === 'run') {
+  await cmdRun(rest);
+} else if (cmd === 'hook') {
+  await cmdHook(rest);
+} else if (cmd === 'mcp') {
+  cmdMcp(rest);
+} else if (cmd === 'mcp-bridge') {
+  cmdMcpBridge(rest);
+} else if (cmd === 'detect') {
+  await cmdDetect(rest);
+} else if (cmd === 'handoff') {
+  await cmdHandoff(rest);
+} else if (cmd === 'stats') {
+  cmdStats(rest);
+} else {
+  process.stderr.write(`Unknown command: ${cmd}\n\n${HELP}`);
+  process.exit(2);
+}

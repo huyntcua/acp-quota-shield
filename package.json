@@ -1,0 +1,65 @@
+{
+  "name": "codex-acp-shield",
+  "version": "1.0.0",
+  "description": "Zero-dependency multi-core ACP & Codex app-server bridge with Quota Shield — deterministic, cache-preserving tool-output compression, lossless spill-to-disk recall, and cross-core session handoff.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Nguyen Trinh Huy",
+  "homepage": "https://github.com/huyntcua/codex-acp-shield",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huyntcua/codex-acp-shield.git"
+  },
+  "bugs": {
+    "url": "https://github.com/huyntcua/codex-acp-shield/issues"
+  },
+  "keywords": [
+    "codex",
+    "acp",
+    "agent-client-protocol",
+    "mcp",
+    "quota-shield",
+    "token-optimization",
+    "prompt-caching",
+    "ai-agents",
+    "claude-code",
+    "copilot-cli",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "codex-acp-shield": "./bin/codex-acp-shield.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./shield": "./src/shield/slim.mjs",
+    "./crush": "./src/shield/crush.mjs",
+    "./recall": "./src/shield/recall.mjs",
+    "./mcp-server": "./src/shield/mcp-server.mjs",
+    "./codex": "./src/bridge/codex.mjs",
+    "./acp": "./src/bridge/acp.mjs",
+    "./mcp-http": "./src/bridge/mcp-http.mjs",
+    "./handoff": "./src/bridge/handoff.mjs",
+    "./replay": "./src/bridge/replay.mjs",
+    "./router": "./src/bridge/router.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "benchmarks/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "bench": "node benchmarks/run.mjs",
+    "bench:check": "node benchmarks/run.mjs --check",
+    "check:syntax": "node --check bin/codex-acp-shield.mjs src/index.mjs src/shield/*.mjs src/bridge/*.mjs benchmarks/run.mjs"
+  },
+  "dependencies": {}
+}

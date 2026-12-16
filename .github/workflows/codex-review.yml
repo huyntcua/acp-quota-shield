@@ -1,0 +1,66 @@
+name: Codex PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  codex-review:
+    name: Automated Codex Review
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Check OpenAI API key availability
+        id: auth
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -n "$OPENAI_API_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping Codex PR review because OPENAI_API_KEY secret is not configured."
+          fi
+
+      - name: Checkout PR
+        if: steps.auth.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Codex automated review
+        if: steps.auth.outputs.enabled == 'true'
+        id: codex
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          sandbox: read-only
+          safety-strategy: drop-sudo
+          prompt: |
+            Review the pull request diff in this repository (`codex-acp-shield`).
+            Focus strictly on:
+            1. Protocol correctness for `codex app-server`, ACP JSON-RPC, and MCP stdio/HTTP bridging.
+            2. Security boundaries (loopback binding, realpath containment, schema validation, no secret leakage).
+            3. Quota Shield lossless guarantees (never corrupt viewer outputs, always write spill files before compressing).
+            4. Zero external runtime dependencies in package.json.
+            Keep comments concise, concrete, and actionable with file and line references.
+          output-file: codex-review.md
+
+      - name: Post Codex review summary
+        if: steps.auth.outputs.enabled == 'true' && hashFiles('codex-review.md') != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const body = fs.readFileSync('codex-review.md', 'utf8').trim();
+            if (!body) return;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `### Codex Automated PR Review\n\n${body}`,
+            });
