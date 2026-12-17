@@ -6,6 +6,7 @@ import { codexQuery } from './codex.mjs';
 import { acpQuery, ACP_CORES } from './acp.mjs';
 import { handoffNote, handoffText, missedBy } from './handoff.mjs';
 import { codexItems, replayItems } from './replay.mjs';
+import { compactCheckpoint, createCheckpointTracker } from './checkpoint.mjs';
 import { Slimmer } from '../shield/slim.mjs';
 
 export function createPromptQueue() {
@@ -87,6 +88,8 @@ export function createBridge({
     slimmer,
     open,
     buildHandoff,
+    compactCheckpoint,
+    createCheckpointTracker,
     stats: (range) => slimmer.report(range),
     flush: () => slimmer.flush(),
   };
