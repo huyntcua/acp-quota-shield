@@ -6,6 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { Slimmer } from '../src/shield/slim.mjs';
+import { StreamCompressor, STREAM_THRESHOLD } from '../src/shield/stream.mjs';
 import { serveShieldMcpStdio } from '../src/shield/mcp-server.mjs';
 import { handlePreToolUse } from '../src/shield/pre-hook.mjs';
 import { formatDoctorReport, installHooks, runDoctor, uninstallHooks } from '../src/shield/setup.mjs';
@@ -107,29 +108,56 @@ function defaultSpillDir(flags) {
 
 async function cmdSlim(argv) {
   const { flags } = parseFlags(argv);
-  const input = await readStdin();
   const strong = Boolean(flags.strong);
   const spillDir = strong ? defaultSpillDir(flags) : null;
   const toolName = typeof flags.tool === 'string' ? flags.tool : 'Bash';
   const command = typeof flags.command === 'string' ? flags.command : '';
+  const threshold = Number(flags['stream-threshold']) > 0 ? Number(flags['stream-threshold']) : STREAM_THRESHOLD;
   const slimmer = new Slimmer({ dir: spillDir, file: typeof flags['stats-file'] === 'string' ? flags['stats-file'] : null });
-  const isMcp = toolName.startsWith('mcp__');
-  const res = slimmer.apply(
-    {
-      tool_name: toolName,
-      tool_input: command ? { command } : {},
-      tool_response: isMcp ? [{ type: 'text', text: input }] : input,
-      session_id: 'cli',
-    },
-    { botId: 'cli', strong },
-  );
-  slimmer.flush();
-  const output = res ? (isMcp ? res.output.map((b) => b.text).join('\n') : String(res.output)) : input;
-  process.stdout.write(output);
+
+  let input = '';
+  let streamedRes = null;
+  if (strong && spillDir) {
+    const sc = new StreamCompressor({ spillDir, botId: 'cli', command, tool: toolName, threshold });
+    for await (const chunk of process.stdin) sc.push(chunk);
+    const fin = sc.finish();
+    if (fin.streamed) streamedRes = fin;
+    else input = fin.text;
+  } else {
+    input = await readStdin();
+  }
+
+  let output;
+  let beforeLen;
+  let saved = 0;
+  if (streamedRes) {
+    output = streamedRes.text;
+    beforeLen = streamedRes.totalChars;
+    saved = streamedRes.saved;
+    slimmer.stats.add('cli', { n: 1, hit: 1, before: beforeLen, tabsBefore: 0, tabs: 0, reminders: 0, json: 0, repeats: 0, crush: saved });
+    slimmer.flush();
+  } else {
+    const isMcp = toolName.startsWith('mcp__');
+    const res = slimmer.apply(
+      {
+        tool_name: toolName,
+        tool_input: command ? { command } : {},
+        tool_response: isMcp ? [{ type: 'text', text: input }] : input,
+        session_id: 'cli',
+      },
+      { botId: 'cli', strong },
+    );
+    slimmer.flush();
+    output = res ? (isMcp ? res.output.map((b) => b.text).join('\n') : String(res.output)) : input;
+    beforeLen = input.length;
+    saved = res ? res.saved : 0;
+  }
+  await new Promise((resolve) => process.stdout.write(output, () => resolve()));
   if (flags.stats) {
-    const saved = res ? res.saved : 0;
-    const pct = input.length ? ((saved / input.length) * 100).toFixed(1) : '0.0';
-    process.stderr.write(`\n[quota-shield] ${input.length} -> ${output.length} chars (saved ${saved}, ${pct}%)\n`);
+    const pct = beforeLen ? ((saved / beforeLen) * 100).toFixed(1) : '0.0';
+    await new Promise((resolve) =>
+      process.stderr.write(`\n[quota-shield] ${beforeLen} -> ${output.length} chars (saved ${saved}, ${pct}%)\n`, () => resolve()),
+    );
   }
 }
 
@@ -147,6 +175,7 @@ async function cmdRun(argv) {
   const strong = Boolean(flags.strong);
   const spillDir = strong ? defaultSpillDir(flags) : null;
   const botId = typeof flags['bot-id'] === 'string' && flags['bot-id'] ? flags['bot-id'] : 'run';
+  const threshold = Number(flags['stream-threshold']) > 0 ? Number(flags['stream-threshold']) : STREAM_THRESHOLD;
   const slimmer = new Slimmer({ dir: spillDir, file: typeof flags['stats-file'] === 'string' ? flags['stats-file'] : null });
 
   let child;
@@ -170,34 +199,67 @@ async function cmdRun(argv) {
     commandStr = execArgs.join(' ');
     child = spawn(execArgs[0], execArgs.slice(1), { stdio: ['inherit', 'pipe', 'pipe'] });
   }
+  const outStream = strong && spillDir ? new StreamCompressor({ spillDir, botId, command: commandStr, tool: 'Bash', threshold }) : null;
+  const errStream = strong && spillDir ? new StreamCompressor({ spillDir, botId, command: commandStr, tool: 'Bash', threshold }) : null;
   let stdout = '';
   let stderr = '';
-  child.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
-  child.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+  child.stdout.on('data', (c) => {
+    if (outStream) outStream.push(c);
+    else stdout += c.toString('utf8');
+  });
+  child.stderr.on('data', (c) => {
+    if (errStream) errStream.push(c);
+    else stderr += c.toString('utf8');
+  });
 
   const code = await new Promise((resolve) => {
     child.once('error', (err) => {
-      stderr += err.message + '\n';
+      const msg = err.message + '\n';
+      if (errStream) errStream.push(msg);
+      else stderr += msg;
       resolve(127);
     });
     child.once('close', (c) => resolve(c ?? 1));
   });
 
-  const res = slimmer.apply(
-    { tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: { stdout, stderr }, session_id: botId },
-    { botId, strong },
-  );
-  slimmer.flush();
+  const outFin = outStream ? outStream.finish() : { streamed: false, text: stdout };
+  const errFin = errStream ? errStream.finish() : { streamed: false, text: stderr };
 
-  const outStdout = res ? res.output.stdout : stdout;
-  const outStderr = res ? res.output.stderr : stderr;
+  let outStdout = outFin.text;
+  let outStderr = errFin.text;
+  let before = (outFin.streamed ? outFin.totalChars : outFin.text.length) + (errFin.streamed ? errFin.totalChars : errFin.text.length);
+  let saved = (outFin.streamed ? outFin.saved : 0) + (errFin.streamed ? errFin.saved : 0);
+
+  if (outFin.streamed || errFin.streamed) {
+    slimmer.stats.add(botId, { n: 1, hit: 1, before, tabsBefore: 0, tabs: 0, reminders: 0, json: 0, repeats: 0, crush: saved });
+    // Still slim the non-streamed channel if only one exceeded the streaming threshold
+    if (!outFin.streamed && outFin.text) {
+      const r = slimmer.apply({ tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: outFin.text, session_id: botId }, { botId, strong });
+      if (r) { outStdout = r.output; saved += r.saved; }
+    }
+    if (!errFin.streamed && errFin.text) {
+      const r = slimmer.apply({ tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: errFin.text, session_id: botId }, { botId, strong });
+      if (r) { outStderr = r.output; saved += r.saved; }
+    }
+    slimmer.flush();
+  } else {
+    const res = slimmer.apply(
+      { tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: { stdout: outFin.text, stderr: errFin.text }, session_id: botId },
+      { botId, strong },
+    );
+    slimmer.flush();
+    if (res) {
+      outStdout = res.output.stdout;
+      outStderr = res.output.stderr;
+      saved = res.saved;
+    }
+  }
+
   const writeStream = (stream, chunk) =>
     chunk ? new Promise((resolve) => stream.write(chunk, () => resolve())) : Promise.resolve();
   await writeStream(process.stdout, outStdout);
   await writeStream(process.stderr, outStderr);
   if (flags.stats) {
-    const before = stdout.length + stderr.length;
-    const saved = res ? res.saved : 0;
     const pct = before ? ((saved / before) * 100).toFixed(1) : '0.0';
     await writeStream(process.stderr, `[quota-shield] ${before} -> ${before - saved} chars (saved ${saved}, ${pct}%)\n`);
   }

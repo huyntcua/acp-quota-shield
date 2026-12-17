@@ -39,6 +39,7 @@ export {
 } from './shield/crush.mjs';
 
 export { readSpillSlice, grepSpill, listSpillFiles } from './shield/recall.mjs';
+export { StreamCompressor, compressStream, STREAM_THRESHOLD } from './shield/stream.mjs';
 export { SHIELD_MCP_TOOLS, createShieldMcpHandler, serveShieldMcpStdio } from './shield/mcp-server.mjs';
 export { shellQuote, shouldWrapCommand, wrapShellCommand, detectPreHookClient, handlePreToolUse } from './shield/pre-hook.mjs';
 export {
