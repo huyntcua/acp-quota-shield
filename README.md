@@ -5,20 +5,20 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-brightgreen.svg)](https://nodejs.org)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](package.json)
 
-**Zero-dependency multi-core ACP & OpenAI Codex bridge + Quota Shield** — deterministic, cache-preserving tool-output compression, lossless spill-to-disk recall, and cross-core session handoff for coding agents.
+**Zero-dependency multi-core ACP & OpenAI Codex bridge + Quota Shield** — deterministic, cache-preserving tool-output compression at the source, `PreToolUse` / `PostToolUse` / MCP hooks for Claude Code, OpenAI Codex, and Antigravity (`agy`), lossless `0600` spill-to-disk recall, and cross-core session handoff.
 
 ---
 
 ## Why This Exists
 
-Running coding agents (`codex`, `claude`, `copilot`, `opencode`, `agy`, `gemini`) on real repositories hits two recurring bottlenecks:
+Running coding agents (`claude`, `codex`, `agy`, `copilot`, `opencode`, `gemini`) on large codebases hits two recurring bottlenecks:
 
-1. **Tool outputs burn context and break prompt caching.**
-   Rewriting conversation history in a middlebox proxy invalidates provider prompt caches from the edited turn onward. **Quota Shield** compresses noisy tool outputs **at the source** — before they first enter model context — so prompt prefixes stay immutable and every saved token removes both a cache write and every subsequent cache read.
-2. **Each coding CLI speaks a different protocol and locks in its own session.**
-   `codex app-server` uses custom JSON-RPC thread/turn events, ACP agents (`copilot --acp`, `agy acp`, `opencode acp`, `gemini --experimental-acp`) diverge on MCP transport (HTTP vs stdio) and usage accounting, and switching runtimes mid-task normally loses context or wastes an LLM call summarizing transcripts.
+1. **Noisy tool outputs inflate context and trigger costly compactions.**
+   Rewriting prior conversation history inside a middlebox HTTP proxy risks prefix cache drift, and built-in `auto-compact` waits until the context window is already full — burning an extra LLM turn and breaking the KV cache. **Quota Shield** compresses repetitive tool outputs **at the source** (before they ever enter model context), keeping prompt prefixes byte-identical so every saved token eliminates a cache write plus every subsequent cache read.
+2. **Every coding CLI speaks a different protocol and locks in its own session.**
+   `codex app-server` uses custom JSON-RPC thread/turn events, ACP runtimes (`copilot --acp`, `agy acp`, `opencode acp`, `gemini --experimental-acp`) diverge on MCP transport (HTTP vs stdio) and hook schemas, and switching runtimes mid-task usually drops state or wastes an LLM summarization turn.
 
-`acp-quota-shield` solves both in a single, auditable, **zero-dependency** Node.js 22+ package and CLI.
+`acp-quota-shield` solves both in a single, auditable, **zero-dependency** Node.js 22+ package (~100 KB tarball, 28 files).
 
 ---
 
@@ -26,47 +26,79 @@ Running coding agents (`codex`, `claude`, `copilot`, `opencode`, `agy`, `gemini`
 
 ```text
                     ┌──────────────────────────────────────────┐
-                    │       CLI / MCP Server / Host App        │
+                    │   CLI / Hooks / MCP Server / Host App    │
+                    │  • Claude Code: PostToolUse (`hook`)     │
+                    │  • Antigravity & Codex: PreToolUse       │
+                    │    command rewriting (`pre-hook`)        │
+                    │  • Any MCP client: `mcp` stdio server    │
                     └────────────────────┬─────────────────────┘
                                          │
           ┌──────────────────────────────┴──────────────────────────────┐
           ▼                                                             ▼
 ┌────────────────────────────────────┐        ┌──────────────────────────────────────────┐
 │           Quota Shield             │        │       Multi-Core ACP / Codex Bridge      │
-│  src/shield/{slim,crush,recall}    │        │  src/bridge/{codex,acp,mcp-http,router}  │
+│ src/shield/{slim,crush,recall,     │        │  src/bridge/{codex,acp,mcp-http,router}  │
+│             pre-hook,mcp-server}   │        │                                          │
 ├────────────────────────────────────┤        ├──────────────────────────────────────────┤
-│ • Lossless tier (reconstructible): │        │ • Codex `codex app-server` JSON-RPC      │
+│ • Lossless tier (100% reversible): │        │ • Codex `codex app-server` JSON-RPC      │
 │   tab deltas, reminder dedupe,     │◄──────►│   isolated multi-profile CODEX_HOME (1-5)│
-│   JSON tables, run collapsing      │ inline │ • ACP JSON-RPC runtime (Copilot, Agy,    │
+│   JSON @table, run/ref collapsing  │ inline │ • ACP JSON-RPC runtime (Copilot, Agy,    │
 │ • Strong tier (crush.mjs):         │ shield │   OpenCode, Gemini, custom ACP CLIs)     │
-│   logs, CSV/SQL/MD tables, diffs,  │        │ • Loopback HTTP MCP + stdio→HTTP bridge  │
-│   grep, HTML outline, path trees   │        │ • Symlink-safe workspace edit guard &    │
-│ • Lossless spill-to-disk (0600) +  │        │   stall-proof per-volume FS guard        │
-│   safe line-range/grep recall      │        │ • Cross-core handoff & native replay     │
-│ • Standalone MCP stdio server      │        │   (`codexItems`, `claudeLines`, masking) │
+│   CI logs, JSON/CSV/SQL/MD tables, │        │ • Loopback HTTP MCP + stdio→HTTP bridge  │
+│   multi & single-file grep, diffs  │        │ • Symlink-safe workspace edit guard &    │
+│   (100% +/- kept), HTML, path tree │        │   stall-proof per-volume FS guard        │
+│ • Lossless spill-to-disk (0600) +  │        │ • Cross-core handoff & cold replay       │
+│   realpath-guarded `shield_read`   │        │   (`codexItems`, `claudeLines`, masking) │
 └────────────────────────────────────┘        └──────────────────────────────────────────┘
 ```
 
 ---
 
-## Real Benchmark Results
+## Reproducible Benchmark Results
 
-Measured with `npm run bench:check` (Node.js 24, zero LLM calls, lossless roundtrip assertions + spill-to-disk recall verification enabled):
+Measured locally with `npm run bench:check` (Node.js 22+, **0 LLM calls**, enforcing 100% lossless roundtrip assertions, critical-signal preservation, and spill-to-disk slice/grep recall on every run):
 
 | Workload | Raw chars | Lossless | Strong | Strong savings | Time |
 |---|---:|---:|---:|---:|---:|
-| CI test log (1,150 lines + error) | 84,246 | 84,246 | 885 | 98.9% | 10.4 ms |
-| JSON API array (250 PR objects) | 57,581 | 19,620 | 1,220 | 97.9% | 6.5 ms |
-| CSV metrics (300 rows + anomaly) | 13,262 | 13,262 | 799 | 94.0% | 3.4 ms |
-| HTML docs page (~33 KB) | 33,217 | 33,217 | 3,319 | 90.0% | 6.6 ms |
-| Grep output (350 hits / 14 files) | 30,294 | 30,294 | 2,151 | 92.9% | 1.4 ms |
-| Browser Tab Context (12 turns) | 9,627 | 2,510 | 2,836 | 70.5% | 0.6 ms |
-| **Total** | **228,227** | **183,149 (-19.8%)** | **11,210** | **95.1% (~110,679 tokens)** | **28.8 ms** |
+| CI test log (1,150 lines + error) | 84,246 | 84,246 | 631 | **99.3%** | 37.3 ms |
+| JSON API array (250 PR objects) | 57,581 | 19,620 | 1,220 | **97.9%** | 9.5 ms |
+| CSV metrics (300 rows + anomaly) | 13,262 | 13,262 | 799 | **94.0%** | 6.7 ms |
+| HTML docs page (~33 KB) | 33,217 | 33,217 | 3,319 | **90.0%** | 7.0 ms |
+| Grep output (350 hits / 14 files) | 30,294 | 30,294 | 2,151 | **92.9%** | 2.5 ms |
+| Single-file grep (120 hits) | 8,363 | 8,363 | 1,523 | **81.8%** | 0.9 ms |
+| Unified git diff (6 files + context) | 5,897 | 5,897 | 2,406 | **59.2%** | 1.1 ms |
+| Browser Tab Context (12 turns) | 9,627 | 2,510 | 2,836 | **70.5%** | 2.0 ms |
+| **Total (8 workloads)** | **242,487** | **197,409 (-18.6%)** | **14,885** | **93.9% (~116,077 tokens)** | **66.9 ms** |
 
-Key safety guarantees enforced by tests:
-- Viewer commands (`cat`, `sed`, `head`, `tail`, `nl`, etc.) and file-edit tools (`Read`/`Edit`/`Write`) are **never modified**, so agents always see exact characters before editing code.
-- Strong compression **always writes the lossless full output to disk first** (mode `0600`, wrapped at 2,000 chars/line for safe line reads); if disk write fails, the original output is returned unmodified.
-- Critical signals (errors, stack traces, non-zero exit summaries, outlier table rows) are kept inline alongside the spill file path and line count.
+### Safety & Fidelity Guarantees (Enforced by 32 Offline Tests)
+- **Viewer commands stay exact**: `cat`, `sed -n`, `head`, `tail`, `nl`, and `Read`/`Edit`/`Write` tools are never modified so agents always edit exact source code. Heredoc writes (`cat > file <<EOF`) and in-place edits (`sed -i`) do not block compression of downstream `rg`/`git diff` output.
+- **Spill before emit**: strong compression always writes the full lossless output to disk first (mode `0600`, lines wrapped at 2,000 chars for safe slicing); if writing fails, original output is returned unmodified.
+- **Zero-loss diff changes**: context-trimmed diffs retain **100% of `+`/`-` change lines** and `@@` hunk headers alongside the exact spill path.
+- **No silent risk bypass**: `pre-hook` never wraps or auto-allows destructive/high-risk commands (`rm -rf`, `sudo`, `git push --force`, `git reset --hard`, `DROP TABLE`, `kubectl delete`, `terraform destroy`, `curl | sh`, etc.) or daemon/interactive sessions.
+
+---
+
+## Comparison: `acp-quota-shield` vs Headroom vs Auto-Compact
+
+Below is a direct architectural and metric comparison against **[Headroom](https://github.com/headroomlabs-ai/headroom)** (open-source local compression proxy & SDK) and provider-native **Auto-Compact**. `acp-quota-shield` numbers are directly measured via `npm run bench:check`; Headroom figures cite their published documentation and benchmarks.
+
+| Dimension | `acp-quota-shield` | Headroom (`headroomlabs-ai/headroom`) | Provider Auto-Compact |
+|---|---|---|---|
+| **Interception layer** | **At the source**: `PostToolUse` (Claude), `PreToolUse` command rewrite (Antigravity / Codex), `mcp` stdio, CLI `run` | **Local HTTP proxy** (`ANTHROPIC_BASE_URL` / `headroom wrap`) + Python/TS SDK & MCP | **End of context window** (rewrites conversation history via LLM call) |
+| **Prompt cache (KV cache)** | **100% immutable prefix by design** — prior turns are never rewritten | Uses `CacheAligner` to stabilize prefixes on rewritten history; proxy edge cases can still shift cache ratios | **Breaks prompt cache** — next turn must re-write the new summary prefix |
+| **Subscription / OAuth CLI support** | **Native** — works directly with Claude Code, `codex app-server`, `agy acp`, Copilot without overriding API base URLs | Strongest on API-key / custom `BASE_URL` HTTP traffic; OAuth/proprietary CLI transports need workarounds | Native per provider |
+| **Runtime & footprint** | **0 runtime dependencies**, Node.js ≥ 22, ~100 KB tarball, no background proxy required | Python/pip dependency stack + local proxy daemon (`headroom proxy`) | Provider-managed |
+| **Local compression latency** | **~0.9–37 ms** per workload (**66.9 ms** total for 242 KB across 8 workloads) | **0.2–2 ms** micro-benchmarks (JSON SDK); **15–50 ms** median full proxy pipeline overhead *(published)* | Multi-second LLM summarization round-trip |
+| **Structured / log savings** | **90.0–99.3%** measured on CI logs, JSON arrays, CSV tables, HTML docs (**93.9%** combined) | **45–95%** on JSON arrays/logs; **20–40%** typical coding tasks *(published)* | Variable (lossy summary) |
+| **`grep` & `git diff` handling** | **81.8–92.9%** on single & multi-file `grep`; **59.2%** on context-heavy diffs keeping 100% `+`/`-` lines | Docs note source code & grep outputs are frequently passed through unchanged | Summarized away when compacted |
+| **Built-in `Read` & mid-session history pruning** | Skips file viewers by design; prunes older tool outputs via observation masking on **cross-core handoff** (`replay.mjs`) | **Broader mid-session coverage**: proxy sees all messages (including `Read`) and trims old turns via rolling window | Compacts full history once window fills |
+| **Lossless recall** | `0600` spill file + `realpath`-guarded `shield_read` (slice & grep); 100% lossless tier for JSON/tabs/runs | CCR (Compress-Cache-Retrieve) local store with on-demand retrieval markers | Not reversible |
+| **Multi-core ACP / Codex bridge & handoff** | **Built-in** (`codex app-server` profiles 1–5, ACP HTTP/stdio MCP bridge, cross-core handoff without LLM calls) | Not included | Not included |
+
+### When to Choose Which
+- **Pick `acp-quota-shield`** when you want **zero dependencies**, **strict prompt-cache preservation** with no HTTP middlebox, **subscription CLI compatibility** (Claude Code, Codex, Antigravity, Copilot), strong **`grep`/`diff`/CI-log/Browser-tab** compression, or a **multi-core ACP/Codex bridge with lossless session handoff**.
+- **Pick Headroom** when you run **API-key HTTP workloads** (or LangChain/RAG apps) and want a proxy that can also compress built-in `Read`/RAG payloads and apply **mid-session rolling-window pruning** across older turns.
+- **Auto-Compact** is complementary to both — Quota Shield delays hitting the context limit so auto-compact fires far less often.
 
 ---
 
@@ -78,39 +110,54 @@ Requires **Node.js 22+**. Zero runtime dependencies (`npm install` is not requir
 git clone https://github.com/huyntcua/acp-quota-shield.git
 cd acp-quota-shield
 npm test
-npm run bench
+npm run bench:check
 ```
 
-### 1. Use Quota Shield as an MCP Server (Codex CLI, Claude Code, OpenCode, Cline, Cursor)
+### 1. Automatic `PreToolUse` Compression Hook (Antigravity `agy` & OpenAI Codex)
 
-Expose `shield_exec`, `shield_compress`, `shield_read`, and `shield_stats` over MCP stdio:
+Automatically wraps eligible shell commands through `acp-quota-shield run --strong --shell-b64 <base64>` **before execution**, preserving non-zero exit codes, quotes, pipes, and prompt caches while leaving file viewers, daemons, and high-risk commands untouched.
 
-```bash
-node bin/acp-quota-shield.mjs mcp --strong --spill-dir ~/.cache/quota-shield
+**Antigravity CLI (`.agents/hooks.json`):**
+
+```json
+{
+  "quota-shield": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /path/to/acp-quota-shield/bin/acp-quota-shield.mjs pre-hook --client agy --strong --spill-dir /tmp/quota-shield-spill"
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
-**Example `~/.codex/config.toml` entry for OpenAI Codex CLI:**
+**OpenAI Codex CLI (`.codex/hooks.json`):**
 
-```toml
-[mcp_servers.quota_shield]
-command = "node"
-args = ["/path/to/acp-quota-shield/bin/acp-quota-shield.mjs", "mcp", "--strong"]
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /path/to/acp-quota-shield/bin/acp-quota-shield.mjs pre-hook --client codex --strong --spill-dir /tmp/quota-shield-spill"
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
-Pass `--no-exec` if you only want `shield_compress`, `shield_read`, and `shield_stats` without shell execution.
-
-### 2. Wrap Any Command or Pipe Output
-
-```bash
-# Run a noisy test suite with Quota Shield + preserve exit code
-node bin/acp-quota-shield.mjs run --strong --stats -- npm test
-
-# Or pipe arbitrary output from stdin
-curl -s https://api.github.com/repos/openai/codex/issues | \
-  node bin/acp-quota-shield.mjs slim --strong --tool mcp__github__list_issues --stats
-```
-
-### 3. Drop-In Claude Code `PostToolUse` Hook
+### 2. Drop-In Claude Code `PostToolUse` Hook
 
 ```json
 {
@@ -130,9 +177,29 @@ curl -s https://api.github.com/repos/openai/codex/issues | \
 }
 ```
 
-### 4. Detect Local Agent CLIs & Convert Cross-Core Handoffs
+### 3. Standalone MCP Server (`shield_exec`, `shield_compress`, `shield_read`, `shield_stats`)
+
+Works with Codex CLI, Claude Code, OpenCode, Cline, Cursor, or any MCP stdio client:
+
+```toml
+# ~/.codex/config.toml
+[mcp_servers.quota_shield]
+command = "node"
+args = ["/path/to/acp-quota-shield/bin/acp-quota-shield.mjs", "mcp", "--strong"]
+```
+
+Pass `--no-exec` to expose compression, recall, and stats tools without shell execution.
+
+### 4. Wrap Any Command, Pipe Output, or Convert Cross-Core Handoffs
 
 ```bash
+# Run a noisy test suite with Quota Shield + preserve exact exit code
+node bin/acp-quota-shield.mjs run --strong --stats -- npm test
+
+# Pipe arbitrary output from stdin
+curl -s https://api.github.com/repos/openai/codex/issues | \
+  node bin/acp-quota-shield.mjs slim --strong --tool mcp__github__list_issues --stats
+
 # Detect installed Codex, Claude, Copilot, Antigravity, OpenCode, Gemini CLIs
 node bin/acp-quota-shield.mjs detect
 
@@ -174,22 +241,19 @@ const session = bridge.open({
 });
 
 for await (const event of session) {
-  if (event.type === 'result') {
-    console.log(event.result);
-  }
+  if (event.type === 'result') console.log(event.result);
 }
 
 console.log('Quota Shield savings:', bridge.stats('all').total);
 ```
 
-### Cross-Core Handoff & Cold Replay
+### PreToolUse Hook API & Cross-Core Handoff
 
 ```js
-import { buildHandoff, replayItems, codexItems, claudeLines } from 'acp-quota-shield';
-// Or use bridge.buildHandoff({ from: 'claude', to: 'codex', entries, format: 'codex', mask: true })
+import { handlePreToolUse, shouldWrapCommand, replayItems, codexItems, claudeLines } from 'acp-quota-shield';
 ```
 
-See [docs/CODEX_INTEGRATION.md](docs/CODEX_INTEGRATION.md) for complete Codex CLI, multi-profile `codex app-server`, custom ACP adapter, and GitHub Actions Codex PR review recipes.
+See [docs/CODEX_INTEGRATION.md](docs/CODEX_INTEGRATION.md) for complete Codex CLI, Antigravity `hooks.json`, multi-profile `codex app-server`, custom ACP adapter, and GitHub Actions Codex PR review recipes.
 
 ---
 
@@ -200,6 +264,7 @@ See [docs/CODEX_INTEGRATION.md](docs/CODEX_INTEGRATION.md) for complete Codex CL
 - **Symlink-safe workspace boundary checks**: `acceptEdits` resolves real paths (and detects broken symlinks via `lstat`) so path traversal cannot escape `cwd`.
 - **Stall-proof filesystem guards (`src/bridge/dirs.mjs`)**: isolates per-volume concurrency and awake-clock timeouts so unresponsive external/network mounts fail fast instead of hanging the host.
 - **Spill-file isolation (`src/shield/recall.mjs`)**: spill files are written with mode `0600`, auto-pruned by age/count/bytes, and `shield_read` enforces `realpath` containment inside `spillDir`.
+- **Safe `PreToolUse` command rewriting (`src/shield/pre-hook.mjs`)**: base64-encodes wrapped commands to prevent shell-quoting bugs or injection, and fails open without rewriting or auto-allowing high-risk/destructive commands.
 
 See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
@@ -207,9 +272,10 @@ See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## Roadmap
 
+- [x] Native `CSV` vs `grep` disambiguation when column 1 contains ISO-8601 timestamps (`v1.0.1`)
+- [x] Single-file `grep`, context-heavy & single-hunk `git diff` trimming, and heredoc/`sed -i` `isViewer` precision (`#7`)
+- [x] Automatic `PreToolUse` command-rewriting hook (`pre-hook`) for Antigravity (`agy`) and OpenAI Codex CLI (`#8`)
 - [ ] Publish to npm under `acp-quota-shield`
-- [x] Native `CSV` vs `grep` disambiguation when column 1 contains ISO-8601 timestamps (fixed in `v1.0.1`)
-- [ ] First-class `codex` hook / middleware plugin integration when Codex CLI exposes tool-output hooks
 - [ ] Streaming chunk compressor for very large (>16 MiB) build logs
 - [ ] Additional tested ACP adapter profiles (Goose, Zed ACP agents)
 
