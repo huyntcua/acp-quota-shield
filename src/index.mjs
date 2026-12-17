@@ -41,6 +41,16 @@ export {
 export { readSpillSlice, grepSpill, listSpillFiles } from './shield/recall.mjs';
 export { SHIELD_MCP_TOOLS, createShieldMcpHandler, serveShieldMcpStdio } from './shield/mcp-server.mjs';
 export { shellQuote, shouldWrapCommand, wrapShellCommand, detectPreHookClient, handlePreToolUse } from './shield/pre-hook.mjs';
+export {
+  SUPPORTED_CLIENTS,
+  resolveClientConfigPath,
+  hasShieldHook,
+  installHooks,
+  uninstallHooks,
+  inspectHooks,
+  runDoctor,
+  formatDoctorReport,
+} from './shield/setup.mjs';
 
 export { toToolJsonSchema, validateToolArgs } from './bridge/schema.mjs';
 export { externalVolumeOf, isMac, isWin, isLinux } from './bridge/platform.mjs';

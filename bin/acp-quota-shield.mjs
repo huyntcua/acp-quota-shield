@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { Slimmer } from '../src/shield/slim.mjs';
 import { serveShieldMcpStdio } from '../src/shield/mcp-server.mjs';
 import { handlePreToolUse } from '../src/shield/pre-hook.mjs';
+import { formatDoctorReport, installHooks, runDoctor, uninstallHooks } from '../src/shield/setup.mjs';
 import { detectInstalledClis } from '../src/bridge/clis.mjs';
 import { handoffNote, handoffText, missedBy } from '../src/bridge/handoff.mjs';
 import { claudeLines, codexItems, replayItems } from '../src/bridge/replay.mjs';
@@ -30,6 +31,12 @@ Usage:
 
   acp-quota-shield pre-hook [--client agy|codex|auto] [--strong | --no-strong] [--spill-dir <dir>] [--stats-file <file>] [--shell <path>] [--decision <allow|ask|none>]
       Drop-in PreToolUse command-rewriting hook for Antigravity (hooks.json) and Codex (.codex/hooks.json).
+
+  acp-quota-shield init [--client claude|codex|agy|all] [--scope project|user] [--cwd <dir>] [--spill-dir <dir>] [--stats-file <file>] [--strong | --no-strong] [--uninstall] [--dry-run] [--json]
+      Safely install or uninstall Quota Shield hooks for Claude Code, Codex, and Antigravity without overwriting existing hooks.
+
+  acp-quota-shield doctor [--cwd <dir>] [--spill-dir <dir>] [--no-detect] [--json]
+      Run offline diagnostics (Node version, spill permissions, compression & safety self-test, configured hooks, detected CLIs).
 
   acp-quota-shield mcp [--strong | --no-strong] [--spill-dir <dir>] [--stats-file <file>] [--no-exec]
       Start the Quota Shield MCP stdio server (for Codex CLI, Claude Code, OpenCode, Cline, Cursor).
@@ -367,6 +374,64 @@ function cmdStats(argv) {
   process.stdout.write(JSON.stringify(slimmer.report(range), null, 2) + '\n');
 }
 
+function cmdInit(argv) {
+  const { flags } = parseFlags(argv);
+  const rawClients = typeof flags.client === 'string' && flags.client ? flags.client : 'all';
+  const clients = rawClients.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const scope = flags.scope === 'user' ? 'user' : 'project';
+  const cwd = typeof flags.cwd === 'string' && flags.cwd ? path.resolve(flags.cwd) : process.cwd();
+  const homeDir = typeof flags.home === 'string' && flags.home ? path.resolve(flags.home) : os.homedir();
+  const dryRun = Boolean(flags['dry-run']);
+  let results;
+  try {
+    if (flags.uninstall) {
+      results = uninstallHooks({ clients, scope, cwd, homeDir, dryRun });
+    } else {
+      results = installHooks({
+        clients,
+        scope,
+        cwd,
+        homeDir,
+        strong: flags.strong !== false,
+        spillDir: typeof flags['spill-dir'] === 'string' && flags['spill-dir'] ? flags['spill-dir'] : null,
+        statsFile: typeof flags['stats-file'] === 'string' && flags['stats-file'] ? flags['stats-file'] : null,
+        decision: typeof flags.decision === 'string' ? flags.decision : 'allow',
+        dryRun,
+      });
+    }
+  } catch (err) {
+    process.stderr.write(`Error: ${err.message}\n`);
+    process.exit(2);
+  }
+  if (flags.json) {
+    process.stdout.write(JSON.stringify(results, null, 2) + '\n');
+    return;
+  }
+  for (const r of results) {
+    process.stdout.write(`${r.client.padEnd(7)} (${r.scope}) [${r.action}] ${r.path}\n`);
+    if (dryRun && r.preview) process.stdout.write(`${r.preview}\n`);
+  }
+}
+
+async function cmdDoctor(argv) {
+  const { flags } = parseFlags(argv);
+  const cwd = typeof flags.cwd === 'string' && flags.cwd ? path.resolve(flags.cwd) : process.cwd();
+  const homeDir = typeof flags.home === 'string' && flags.home ? path.resolve(flags.home) : os.homedir();
+  const spillDir = defaultSpillDir(flags);
+  const report = await runDoctor({
+    cwd,
+    homeDir,
+    spillDir,
+    detectClis: flags.detect !== false,
+  });
+  if (flags.json) {
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  } else {
+    process.stdout.write(formatDoctorReport(report));
+  }
+  if (!report.ok) process.exitCode = 1;
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
   process.stdout.write(HELP);
@@ -390,6 +455,10 @@ if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
   await cmdHandoff(rest);
 } else if (cmd === 'stats') {
   cmdStats(rest);
+} else if (cmd === 'init') {
+  cmdInit(rest);
+} else if (cmd === 'doctor') {
+  await cmdDoctor(rest);
 } else {
   process.stderr.write(`Unknown command: ${cmd}\n\n${HELP}`);
   process.exit(2);
