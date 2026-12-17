@@ -207,3 +207,77 @@ test('crush: handles single-hunk lockfile diffs and context-heavy medium diffs w
     assert.ok(rMed.body.includes(`+  return newHandler(${i});`));
   }
 });
+
+test('crush: parses borderless and dashed SQL query tables and keeps outlier rows', () => {
+  // Borderless pipe-separated SQL output (e.g., JDBC / sqlplus formatted dump)
+  const borderlessSql = [
+    'ID | TENANT_KEY | STATUS | LATENCY_MS | RETRIES',
+    ...Array.from(
+      { length: 120 },
+      (_, i) =>
+        `${1000 + i} | tenant_${i % 5} | ${i === 77 ? 'ERROR' : 'ACTIVE'} | ${i === 77 ? 9850 : 14 + (i % 6)} | ${i === 77 ? 9 : 0}`,
+    ),
+    '120 rows selected.',
+  ].join('\n');
+  const r1 = crush(borderlessSql, { command: 'sqlplus @query.sql', tool: 'Bash' });
+  assert.ok(r1 && r1.kind === 'table', `Expected table kind for borderless SQL, got ${r1?.kind}`);
+  assert.ok(r1.body.length < borderlessSql.length * 0.45);
+  assert.match(r1.body, /ERROR/);
+  assert.match(r1.body, /120 rows selected/);
+
+  // Dashed-rule SQL table without `+` or `|` in the separator line
+  const dashedSql = [
+    'JOB_ID | REGION | DURATION_MS | STATE',
+    '----------------------------------------------',
+    ...Array.from(
+      { length: 80 },
+      (_, i) => `job_${String(i).padStart(3, '0')} | eu-west | ${i === 42 ? 8400 : 20 + (i % 5)} | ${i === 42 ? 'FAILED' : 'DONE'}`,
+    ),
+    '(80 rows)',
+  ].join('\n');
+  const r2 = crush(dashedSql, { command: 'psql -f report.sql', tool: 'Bash' });
+  assert.ok(r2 && r2.kind === 'table', `Expected table kind for dashed SQL, got ${r2?.kind}`);
+  assert.match(r2.body, /FAILED/);
+  assert.match(r2.body, /\(80 rows\)/);
+});
+
+test('crush: folds repetitive JVM/Tomcat/Spring stack frames while preserving app frames and Caused by', () => {
+  const stack = [
+    'java.lang.IllegalStateException: Request validation failed for tenant=42',
+    '    at com.acme.app.web.OrderController.submit(OrderController.java:142)',
+    '    at com.acme.app.web.OrderService.process(OrderService.java:88)',
+    '    at org.springframework.web.method.support.InvocableHandlerMethod.doInvoke(InvocableHandlerMethod.java:205)',
+    '    at org.springframework.web.method.support.InvocableHandlerMethod.invokeForRequest(InvocableHandlerMethod.java:150)',
+    '    at org.springframework.web.servlet.mvc.method.annotation.ServletInvocableHandlerMethod.invokeAndHandle(ServletInvocableHandlerMethod.java:117)',
+    '    at org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter.invokeHandlerMethod(RequestMappingHandlerAdapter.java:895)',
+    '    at org.springframework.web.servlet.DispatcherServlet.doDispatch(DispatcherServlet.java:1072)',
+    '    at org.apache.catalina.core.ApplicationFilterChain.internalDoFilter(ApplicationFilterChain.java:178)',
+    '    at org.apache.catalina.core.ApplicationFilterChain.doFilter(ApplicationFilterChain.java:153)',
+    '    at org.apache.catalina.core.StandardWrapperValve.invoke(StandardWrapperValve.java:168)',
+    '    at org.apache.catalina.core.StandardContextValve.invoke(StandardContextValve.java:90)',
+    '    at org.apache.catalina.core.StandardHostValve.invoke(StandardHostValve.java:130)',
+    '    at org.apache.coyote.http11.Http11Processor.service(Http11Processor.java:395)',
+    '    at org.apache.tomcat.util.net.NioEndpoint$SocketProcessor.doRun(NioEndpoint.java:1740)',
+    '    at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)',
+    '    at java.base/java.lang.Thread.run(Thread.java:1583)',
+    'Caused by: java.sql.SQLIntegrityConstraintViolationException: ORA-00001: unique constraint violated',
+    '    at com.acme.app.repo.OrderRepository.insert(OrderRepository.java:64)',
+    '    at org.hibernate.engine.jdbc.spi.SqlExceptionHelper.convert(SqlExceptionHelper.java:113)',
+    '    at org.hibernate.engine.jdbc.spi.SqlExceptionHelper.convert(SqlExceptionHelper.java:99)',
+    '    at org.hibernate.internal.SessionImpl.firePersist(SessionImpl.java:756)',
+    '    at org.hibernate.internal.SessionImpl.persist(SessionImpl.java:742)',
+    '    at org.springframework.data.jpa.repository.support.SimpleJpaRepository.save(SimpleJpaRepository.java:619)',
+    '    at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)',
+    '    at java.base/java.lang.reflect.Method.invoke(Method.java:580)',
+    '    ... 14 more',
+  ].join('\n');
+
+  const r = crush(stack, { command: 'mvn test', tool: 'Bash' });
+  assert.ok(r && r.kind === 'log', `Expected log kind for JVM stacktrace, got ${r?.kind}`);
+  assert.ok(r.body.length < stack.length * 0.55, `Expected stacktrace to shrink well, got ${r.body.length}/${stack.length}`);
+  assert.match(r.body, /IllegalStateException: Request validation failed/);
+  assert.match(r.body, /OrderController\.java:142/);
+  assert.match(r.body, /Caused by: java\.sql\.SQLIntegrityConstraintViolationException/);
+  assert.match(r.body, /OrderRepository\.java:64/);
+  assert.match(r.body, /JVM\/framework internals/);
+});

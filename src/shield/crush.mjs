@@ -1442,6 +1442,9 @@ const FRAME = /^\s+at\s.+|^\s+File ".+", line \d+|^\s+\.\.\. \d+ more|^\s*\d+: +
 const PY_FRAME = /^\s+File ".+", line \d+/;
 
 const NODE_FRAME = /^\s+at\s(?:.*\s)?\(?node:[\w/.-]+:\d+:\d+\)?$/;
+const JVM_INTERNAL_FRAME =
+  /^\s+at\s+(?:(?:[\w.$]+\/)?(?:java|javax|jakarta|sun|jdk|com\.sun)\.|org\.apache\.(?:catalina|coyote|tomcat|jasper|maven|logging)\.|org\.springframework\.|org\.hibernate\.|org\.eclipse\.jetty\.|io\.netty\.|org\.gradle\.|android\.(?:os|view|app|widget)\.|com\.android\.internal\.|androidx\.|kotlin\.coroutines\.|kotlinx\.coroutines\.)/;
+const CAUSED_BY = /^\s*(?:Caused by|Suppressed):/;
 
 const CODE_LINE =
   /[{};]\s*$|^\s*(?:\/\/|\/\*|\*\/|#!|#include\b|import\b|from\s+\S+\s+import\b|export\b|def\s+\w+\s*\(|class\s+\w+|function\b|const\b|let\b|var\b|return\b|if\s*\(|for\s*\(|while\s*\(|(?:if|for|while|with|async\s+(?:for|with))\s.*:\s*$|raise\s+\w+(?:\(|\s*$)|else\b|elif\b|try\b|catch\b|except\b|public\b|private\b|protected\b|static\b|fn\s+\w+|func\s+\w+|package\s+\w+|namespace\b|struct\b|enum\b|interface\b)|^\s*[\w.$[\]'"]+\s*[+*/-]?=\s*\S|^\s*[a-z_$][\w$]*(?:\.[\w$]+)+\(.*\)[;,]?\s*$/;
@@ -1464,7 +1467,7 @@ function ranges(nums) {
 function crushLines(text, { viewer = false } = {}) {
   const lines = text.split('\n');
   const n = lines.length;
-  if (n < 30) return null;
+  if (n < 20) return null;
   const tpl = new Array(n).fill(null);
   const sev = new Uint8Array(n);
   const groups = new Map();
@@ -1472,14 +1475,16 @@ function crushLines(text, { viewer = false } = {}) {
   let logHits = 0;
   let codeHits = 0;
   let passHits = 0;
+  let frameHits = 0;
   for (let i = 0; i < n; i++) {
     const l = lines[i];
     if (!l.trim()) continue;
     nonEmpty++;
+    if (FRAME.test(l) || CAUSED_BY.test(l)) frameHits++;
     if (LOGLINE.test(l)) logHits++;
     else if (CODE_LINE.test(l)) codeHits++;
     if (PASS_LINE.test(l)) passHits++;
-    sev[i] = severityOf(l);
+    sev[i] = CAUSED_BY.test(l) ? 2 : severityOf(l);
     const t = templateOf(l.length > 2000 ? l.slice(0, 2000) : l);
     if (lettersIn(t) < 8) continue;
     tpl[i] = t;
@@ -1505,12 +1510,15 @@ function crushLines(text, { viewer = false } = {}) {
   let varying = 0;
   for (const g of groups.values()) if (g.varies && g.idx.length >= 3) varying += g.idx.length;
 
-  const codeLike = codeHits >= nonEmpty * 0.5 && logHits < nonEmpty * 0.2;
+  const stackLike = nonEmpty >= 20 && frameHits >= nonEmpty * 0.5;
+  const codeLike = !stackLike && codeHits >= nonEmpty * 0.5 && logHits < nonEmpty * 0.2;
   const logLike = nonEmpty >= 30 && !codeLike && (logHits >= nonEmpty * 0.5 || varying >= nonEmpty * 0.5);
 
   const testRun = !logLike && !codeLike && passHits >= 8 && logHits >= nonEmpty * 0.1;
 
-  if ((viewer || tiny) && (nonEmpty < 30 || logHits < nonEmpty * 0.5)) return null;
+  if (!stackLike && n < 30) return null;
+  if ((viewer || tiny) && !stackLike && (nonEmpty < 30 || logHits < nonEmpty * 0.5)) return null;
+  if (viewer && stackLike) return null;
   const state = new Uint8Array(n);
   const notes = new Map();
   const stood = new Map();
@@ -1528,20 +1536,28 @@ function crushLines(text, { viewer = false } = {}) {
     while (j < n && isFrame(j)) j++;
 
     let inner = 0;
-    for (let a = i; a < j; ) {
-      let b = a;
-      while (b < j && NODE_FRAME.test(lines[b])) b++;
-      if (b - a >= 3 && a > 0) {
-        const drop = Array.from({ length: b - a }, (_, k) => a + k);
-        for (const k of drop) state[k] = 1;
-        stand(a - 1, drop);
-        const note = `[… ${b - a} more stack frames inside Node internals]`;
-        notes.set(a - 1, notes.has(a - 1) ? `${notes.get(a - 1)}\n${note}` : note);
-        merged += b - a;
-        inner += b - a;
+    const collapseInternals = (re, label) => {
+      for (let a = i; a < j; ) {
+        if (state[a]) {
+          a++;
+          continue;
+        }
+        let b = a;
+        while (b < j && !state[b] && re.test(lines[b])) b++;
+        if (b - a >= 3 && a > 0) {
+          const drop = Array.from({ length: b - a }, (_, k) => a + k);
+          for (const k of drop) state[k] = 1;
+          stand(a - 1, drop);
+          const note = `[… ${b - a} more stack frames inside ${label}]`;
+          notes.set(a - 1, notes.has(a - 1) ? `${notes.get(a - 1)}\n${note}` : note);
+          merged += b - a;
+          inner += b - a;
+        }
+        a = Math.max(b, a + 1);
       }
-      a = Math.max(b, a + 1);
-    }
+    };
+    collapseInternals(NODE_FRAME, 'Node internals');
+    collapseInternals(JVM_INTERNAL_FRAME, 'JVM/framework internals');
     const left = [];
     for (let k = i; k < j; k++) if (!state[k]) left.push(k);
     if (left.length >= 14) {
@@ -1768,7 +1784,7 @@ function crushLines(text, { viewer = false } = {}) {
   if (gap) out.push(`[… ${plural(gap, 'line')} omitted]`);
 
   const what = capped ? 'similar lines merged, then cut to the errors, warnings, summary, start and end' : '';
-  return { kind: (logLike || testRun) && !numbered ? 'log' : 'repeats', lossy: true, what, body: out.join('\n') };
+  return { kind: (logLike || testRun || stackLike) && !numbered ? 'log' : 'repeats', lossy: true, what, body: out.join('\n') };
 }
 
 const REPEAT_MIN = 80;
@@ -2213,16 +2229,40 @@ export function splitCsv(line, d) {
   return cells;
 }
 
+const SQL_FOOTER = /^\(\d+\s+rows?\)$|^\d+\s+rows?\s+(?:selected|in set|returned)\b/i;
+
 function readTable(text) {
   const lines = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   if (lines.length < TABLE_ROWS + 1) return null;
 
   let h = -1;
+  let hasRule = false;
   for (let i = 0; i < Math.min(lines.length - 1, 8); i++) {
-    if (lines[i].includes('|') && !RULE_LINE.test(lines[i]) && RULE_LINE.test(lines[i + 1]) && /[|+]/.test(lines[i + 1])) {
+    if (lines[i].includes('|') && !RULE_LINE.test(lines[i]) && RULE_LINE.test(lines[i + 1]) && (/[|+]/.test(lines[i + 1]) || lines[i + 1].trim().length >= 8)) {
       h = i;
+      hasRule = true;
       break;
+    }
+  }
+  // Borderless pipe-separated SQL output (e.g. `COL1 | COL2 | COL3` followed directly by data rows)
+  if (h < 0) {
+    for (let i = 0; i < Math.min(lines.length - TABLE_ROWS, 4); i++) {
+      if (!lines[i].includes('|') || RULE_LINE.test(lines[i])) continue;
+      const edged = /^\s*\|/.test(lines[i]);
+      const parseCells = (l) => (edged ? l.trim().replace(/^\|/, '').replace(/\|$/, '') : l).split(/(?<!\\)\|/).map((c) => c.trim());
+      const head = parseCells(lines[i]);
+      if (head.length < 2 || head.some((x) => !x || !HEAD_CELL.test(x) || x.split(/\s+/).length > 5) || new Set(head).size !== head.length) continue;
+      let okRows = 0;
+      for (let k = i + 1; k < Math.min(lines.length, i + 1 + TABLE_ROWS); k++) {
+        if (lines[k].includes('|') && !RULE_LINE.test(lines[k]) && parseCells(lines[k]).length === head.length) okRows++;
+        else break;
+      }
+      if (okRows >= TABLE_ROWS) {
+        h = i;
+        hasRule = false;
+        break;
+      }
     }
   }
   if (h >= 0) {
@@ -2231,7 +2271,7 @@ function readTable(text) {
     const cells = (l) => (edged ? l.trim().replace(/^\|/, '').replace(/\|$/, '') : l).split(/(?<!\\)\|/).map((c) => c.trim());
     const head = cells(lines[h]);
     const rows = [];
-    let i = h + 2;
+    let i = h + (hasRule ? 2 : 1);
     for (; i < lines.length; i++) {
       const l = lines[i];
       if (!l.trim()) break;
@@ -2239,14 +2279,15 @@ function readTable(text) {
         i++;
         break;
       }
+      if (SQL_FOOTER.test(l.trim())) break;
       const c = cells(l);
       if (c.length !== head.length) break;
       rows.push(c);
     }
     const tail = lines.slice(i).filter((l) => l.trim());
     if (head.length < 2 || head.some((x) => !x) || new Set(head).size !== head.length) return null;
-    if (rows.length < TABLE_ROWS || lead.length > 3 || tail.length > 3) return null;
-    return { kind: 'pipe', d: ' | ', head, headRaw: head.join(' | '), rows, raw: rows.map((r) => r.join(' | ')), lead, tail, first: h + 3 };
+    if (rows.length < TABLE_ROWS || lead.length > 3 || tail.length > 4) return null;
+    return { kind: 'pipe', d: ' | ', head, headRaw: head.join(' | '), rows, raw: rows.map((r) => r.join(' | ')), lead, tail, first: h + (hasRule ? 3 : 2) };
   }
 
   for (const d of ['\t', ',', ';']) {
@@ -2534,7 +2575,7 @@ export function crush(text, { command = '', tool = '' } = {}) {
     const viewer = isViewer(command, tool);
     if (tiny) {
 
-      const t = (viewer ? null : crushJson(text) || crushJsonl(text) || crushDiff(text) || crushSearch(text) || crushHtml(text) || crushRepeated(text)) || crushLines(text, { viewer });
+      const t = (viewer ? null : crushJson(text) || crushJsonl(text) || crushDiff(text) || crushSearch(text) || crushTable(text) || crushHtml(text) || crushRepeated(text)) || crushLines(text, { viewer });
       return t && t.body.length < text.length ? t : null;
     }
     let r = viewer ? null : crushJson(text) || crushJsonl(text) || crushDiff(text) || crushSearch(text) || crushHtml(text) || crushTable(text) || crushConfig(text);
