@@ -1,6 +1,6 @@
 {
   "name": "acp-quota-shield",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Zero-dependency multi-core ACP & Codex app-server bridge with Quota Shield — deterministic, cache-preserving tool-output compression, lossless spill-to-disk recall, and cross-core session handoff.",
   "type": "module",
   "license": "MIT",
@@ -64,7 +64,8 @@
     "test": "node --test \"test/*.test.mjs\"",
     "bench": "node benchmarks/run.mjs",
     "bench:check": "node benchmarks/run.mjs --check",
-    "check:syntax": "node --check bin/acp-quota-shield.mjs src/index.mjs src/shield/*.mjs src/bridge/*.mjs benchmarks/run.mjs"
+    "bench:claude": "node benchmarks/claude-hook.mjs",
+    "check:syntax": "node --check bin/acp-quota-shield.mjs src/index.mjs src/shield/*.mjs src/bridge/*.mjs benchmarks/run.mjs && node --check benchmarks/claude-hook.mjs"
   },
   "dependencies": {}
 }

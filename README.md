@@ -162,6 +162,8 @@ Automatically wraps eligible shell commands through `acp-quota-shield run --stro
 
 ### 2. Drop-In Claude Code `PostToolUse` Hook
 
+Use a Claude Code version that supports [`updatedToolOutput`](https://code.claude.com/docs/en/hooks#posttooluse-decision-control) for built-in tools such as Bash.
+
 ```json
 {
   "hooks": {

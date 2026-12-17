@@ -4,6 +4,14 @@ All notable changes to `acp-quota-shield` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - Unreleased
+
+### Fixed
+- Return Claude Code's documented `updatedToolOutput` field when the Bash hook replaces a tool result.
+
+### Added
+- Synthetic Claude Code hook benchmark with offline character totals and optional model-specific input estimates from Anthropic's token-counting endpoint.
+
 ## [1.2.0] - 2026-12-17
 
 ### Added

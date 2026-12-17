@@ -63,6 +63,23 @@ test('CLI: slim, run (preserving non-zero exit), hook, detect, handoff & stats',
     assert.equal(parsedHook.hookSpecificOutput.hookEventName, 'PostToolUse');
     assert.ok(Array.isArray(parsedHook.hookSpecificOutput.updatedMCPToolOutput));
 
+    const bashOutput = { stdout: noisy, stderr: 'Build failed', interrupted: false, isImage: false };
+    const bashHook = await runCli(['hook', '--strong', '--spill-dir', spillDir], {
+      input: JSON.stringify({
+        hook_event_name: 'PostToolUse',
+        tool_name: 'Bash',
+        tool_input: { command: 'npm test' },
+        tool_response: bashOutput,
+        session_id: 'hook-2',
+      }),
+    });
+    assert.equal(bashHook.code, 0);
+    const { hookEventName, updatedToolOutput } = JSON.parse(bashHook.stdout).hookSpecificOutput;
+    assert.equal(hookEventName, 'PostToolUse');
+    assert.ok(updatedToolOutput.stdout.length < noisy.length / 4);
+    assert.match(updatedToolOutput.stdout, /cli_marker/);
+    assert.deepEqual({ ...updatedToolOutput, stdout: noisy }, bashOutput);
+
     // 5. detect --json
     const { stdout: detOut } = await execFileAsync(process.execPath, [BIN, 'detect', '--json']);
     const detected = JSON.parse(detOut);
