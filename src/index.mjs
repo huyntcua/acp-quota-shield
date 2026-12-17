@@ -66,4 +66,5 @@ export { clipHistory, HANDOFF_CHARS, CORE_LABEL, readBack, missedBy, who, handof
 export { olderLines, pathsOf, pathLines, olderNote, OLDER_TIERS, PATHS_CHARS } from './bridge/older.mjs';
 export { REFERENCE_TOOLS, MIN_RESULT_LENGTH, resultProof, detailProblem, resultPage } from './bridge/replay-result.mjs';
 export { replayItems, codexItems, claudeLines, lastUuid, REPLAY_CHARS, MASK_KEEP } from './bridge/replay.mjs';
+export { compactCheckpoint, createCheckpointTracker, DEFAULT_CHECKPOINT_CHARS, DEFAULT_CHECKPOINT_TOOLS } from './bridge/checkpoint.mjs';
 export { createBridge, createPromptQueue } from './bridge/router.mjs';
