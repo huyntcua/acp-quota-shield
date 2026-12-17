@@ -41,7 +41,7 @@ jobs:
           sandbox: read-only
           safety-strategy: drop-sudo
           prompt: |
-            Review the pull request diff in this repository (`codex-acp-shield`).
+            Review the pull request diff in this repository (`acp-quota-shield`).
             Focus strictly on:
             1. Protocol correctness for `codex app-server`, ACP JSON-RPC, and MCP stdio/HTTP bridging.
             2. Security boundaries (loopback binding, realpath containment, schema validation, no secret leakage).

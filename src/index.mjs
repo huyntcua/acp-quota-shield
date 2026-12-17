@@ -1,4 +1,4 @@
-// codex-acp-shield public API
+// acp-quota-shield public API
 // Combines Quota Shield (deterministic, cache-preserving tool-output compression)
 // and Multi-Core ACP / Codex Bridge (codex app-server, ACP runtimes, MCP bridge,
 // and lossless cross-core session handoff & cold replay).

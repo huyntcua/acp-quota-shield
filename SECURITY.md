@@ -8,7 +8,7 @@
 
 ## Security Model
 
-`codex-acp-shield` is designed to mediate between coding agents, local shells, MCP servers, and disk spill files:
+`acp-quota-shield` is designed to mediate between coding agents, local shells, MCP servers, and disk spill files:
 
 - **Loopback MCP Isolation**: `bridgeMcpServer` binds strictly to `127.0.0.1` on an ephemeral port behind a randomly generated route token. `mcp-bridge` refuses plain `http://` URLs targeting non-loopback hosts.
 - **No Title-Based Auto-Approval**: In `src/bridge/acp.mjs`, permission requests are never auto-approved based on tool titles or prefixes alone; bridge tools must match structured server identity, registered tool name, non-exec kind, and strict JSON Schema argument validation.

@@ -18,7 +18,7 @@ A concise description of what happened and what you expected.
 ## Environment
 - Node.js version:
 - OS:
-- Agent CLI version (output of `codex-acp-shield detect`):
+- Agent CLI version (output of `acp-quota-shield detect`):
 
 ## Reproduction
 Minimal command, payload, or test snippet to reproduce the issue.

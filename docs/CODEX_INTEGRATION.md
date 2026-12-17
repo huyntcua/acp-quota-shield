@@ -1,18 +1,18 @@
 # Codex CLI & ACP Integration Guide
 
-This guide covers practical recipes for pairing `codex-acp-shield` with OpenAI Codex CLI, Claude Code, and ACP-compatible agents (GitHub Copilot CLI, Antigravity CLI, OpenCode, Gemini CLI).
+This guide covers practical recipes for pairing `acp-quota-shield` with OpenAI Codex CLI, Claude Code, and ACP-compatible agents (GitHub Copilot CLI, Antigravity CLI, OpenCode, Gemini CLI).
 
 ---
 
 ## 1. Using Quota Shield as an MCP Server in OpenAI Codex CLI
 
-Add the following block to `~/.codex/config.toml` (replace `/path/to/codex-acp-shield` with your local clone path):
+Add the following block to `~/.codex/config.toml` (replace `/path/to/acp-quota-shield` with your local clone path):
 
 ```toml
 [mcp_servers.quota_shield]
 command = "node"
 args = [
-  "/path/to/codex-acp-shield/bin/codex-acp-shield.mjs",
+  "/path/to/acp-quota-shield/bin/acp-quota-shield.mjs",
   "mcp",
   "--strong",
   "--spill-dir",
@@ -38,7 +38,7 @@ To disable shell execution and expose compression/recall tools only, append `--n
 `src/bridge/codex.mjs` spawns `codex app-server` with an isolated `CODEX_HOME` (profiles `1..5`) so host orchestrators do not collide with your interactive `~/.codex` configuration or ambient `OPENAI_*` environment variables:
 
 ```js
-import { codexQuery, codexHome, createPromptQueue, Slimmer } from 'codex-acp-shield';
+import { codexQuery, codexHome, createPromptQueue, Slimmer } from 'acp-quota-shield';
 
 const slimmer = new Slimmer({ dir: '/tmp/quota-shield-spill' });
 const queue = createPromptQueue();
@@ -90,7 +90,7 @@ ACP agents differ in how they accept MCP servers:
 To connect a custom ACP agent binary:
 
 ```js
-import { createBridge, createPromptQueue } from 'codex-acp-shield';
+import { createBridge, createPromptQueue } from 'acp-quota-shield';
 
 const bridge = createBridge({ spillDir: '/tmp/quota-shield-spill' });
 const q = createPromptQueue();
@@ -120,7 +120,7 @@ When switching runtimes mid-task (for example, failing over from Claude Code to 
 
 ```bash
 # Produce native Codex `thread/inject_items` payload with observation masking
-codex-acp-shield handoff \
+acp-quota-shield handoff \
   --from claude \
   --to codex \
   --in transcript.jsonl \

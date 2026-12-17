@@ -14,32 +14,32 @@ import { claudeLines, codexItems, replayItems } from '../src/bridge/replay.mjs';
 const PKG_PATH = fileURLToPath(new URL('../package.json', import.meta.url));
 const VERSION = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8')).version;
 
-const HELP = `codex-acp-shield v${VERSION}
+const HELP = `acp-quota-shield v${VERSION}
 Multi-core ACP / Codex bridge + Quota Shield (zero-dependency Node.js CLI)
 
 Usage:
-  codex-acp-shield slim [--strong] [--tool <name>] [--command <cmd>] [--spill-dir <dir>] [--stats]
+  acp-quota-shield slim [--strong] [--tool <name>] [--command <cmd>] [--spill-dir <dir>] [--stats]
       Compress tool output read from stdin and print the result to stdout.
 
-  codex-acp-shield run [--strong] [--spill-dir <dir>] [--stats] -- <command...>
+  acp-quota-shield run [--strong] [--spill-dir <dir>] [--stats] -- <command...>
       Run a command, compress stdout/stderr with Quota Shield, and preserve exit code.
 
-  codex-acp-shield hook [--strong] [--spill-dir <dir>] [--stats-file <file>]
+  acp-quota-shield hook [--strong] [--spill-dir <dir>] [--stats-file <file>]
       Drop-in PostToolUse hook for Claude Code (reads hook JSON from stdin).
 
-  codex-acp-shield mcp [--strong | --no-strong] [--spill-dir <dir>] [--stats-file <file>] [--no-exec]
+  acp-quota-shield mcp [--strong | --no-strong] [--spill-dir <dir>] [--stats-file <file>] [--no-exec]
       Start the Quota Shield MCP stdio server (for Codex CLI, Claude Code, OpenCode, Cline, Cursor).
 
-  codex-acp-shield mcp-bridge <http-mcp-url>
+  acp-quota-shield mcp-bridge <http-mcp-url>
       Bridge line-delimited stdio JSON-RPC to a loopback/HTTPS HTTP MCP server.
 
-  codex-acp-shield detect [--json]
+  acp-quota-shield detect [--json]
       Detect installed coding-agent CLIs (Codex, Claude, Copilot, Antigravity, OpenCode, Gemini).
 
-  codex-acp-shield handoff --from <core> --to <core> --in <transcript.jsonl> [--format text|codex|claude] [--mask]
+  acp-quota-shield handoff --from <core> --to <core> --in <transcript.jsonl> [--format text|codex|claude] [--mask]
       Convert a portable JSONL transcript into a cross-core handoff payload or native replay format.
 
-  codex-acp-shield stats --file <stats.json> [--range 24h|7d|30d|all]
+  acp-quota-shield stats --file <stats.json> [--range 24h|7d|30d|all]
       Display cumulative Quota Shield savings from a stats JSON file.
 `;
 
@@ -91,7 +91,7 @@ async function readStdin() {
 function defaultSpillDir(flags) {
   return typeof flags['spill-dir'] === 'string' && flags['spill-dir']
     ? path.resolve(flags['spill-dir'])
-    : path.join(os.tmpdir(), 'codex-acp-shield-spill');
+    : path.join(os.tmpdir(), 'acp-quota-shield-spill');
 }
 
 async function cmdSlim(argv) {
@@ -128,7 +128,7 @@ async function cmdRun(argv) {
   const cmdPart = dashIdx >= 0 ? argv.slice(dashIdx + 1) : argv;
   const { flags } = parseFlags(flagPart);
   if (!cmdPart.length) {
-    process.stderr.write('Error: provide a command after `--` (example: codex-acp-shield run --strong -- npm test)\n');
+    process.stderr.write('Error: provide a command after `--` (example: acp-quota-shield run --strong -- npm test)\n');
     process.exit(2);
   }
   const strong = Boolean(flags.strong);
@@ -206,7 +206,7 @@ function cmdMcp(argv) {
 function cmdMcpBridge(argv) {
   const target = argv[0];
   if (!target) {
-    process.stderr.write('Usage: codex-acp-shield mcp-bridge <http-mcp-url>\n');
+    process.stderr.write('Usage: acp-quota-shield mcp-bridge <http-mcp-url>\n');
     process.exit(2);
   }
   let parsed;
@@ -309,7 +309,7 @@ async function cmdHandoff(argv) {
 function cmdStats(argv) {
   const { flags } = parseFlags(argv);
   if (typeof flags.file !== 'string' || !flags.file) {
-    process.stderr.write('Usage: codex-acp-shield stats --file <stats.json> [--range 24h|7d|30d|all]\n');
+    process.stderr.write('Usage: acp-quota-shield stats --file <stats.json> [--range 24h|7d|30d|all]\n');
     process.exit(2);
   }
   const slimmer = new Slimmer({ file: flags.file });

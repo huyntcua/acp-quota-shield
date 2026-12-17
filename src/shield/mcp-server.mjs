@@ -113,7 +113,7 @@ function runShell(command, { cwd, timeoutMs = DEFAULT_TIMEOUT_MS, env = process.
 }
 
 export function createShieldMcpHandler({
-  spillDir = path.join(os.tmpdir(), 'codex-acp-shield-spill'),
+  spillDir = path.join(os.tmpdir(), 'acp-quota-shield-spill'),
   statsFile = null,
   strong = true,
   allowExec = true,
@@ -210,7 +210,7 @@ export function createShieldMcpHandler({
         return reply({
           protocolVersion: msg.params?.protocolVersion || '2025-06-18',
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'codex-acp-shield', title: 'Quota Shield MCP Server', version: '1.0.0' },
+          serverInfo: { name: 'acp-quota-shield', title: 'Quota Shield MCP Server', version: '1.0.0' },
         });
       case 'tools/list':
         return reply({

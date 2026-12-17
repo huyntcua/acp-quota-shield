@@ -1,17 +1,17 @@
 {
-  "name": "codex-acp-shield",
-  "version": "1.0.1",
+  "name": "acp-quota-shield",
+  "version": "1.0.2",
   "description": "Zero-dependency multi-core ACP & Codex app-server bridge with Quota Shield — deterministic, cache-preserving tool-output compression, lossless spill-to-disk recall, and cross-core session handoff.",
   "type": "module",
   "license": "MIT",
   "author": "Nguyen Trinh Huy",
-  "homepage": "https://github.com/huyntcua/codex-acp-shield",
+  "homepage": "https://github.com/huyntcua/acp-quota-shield",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/huyntcua/codex-acp-shield.git"
+    "url": "git+https://github.com/huyntcua/acp-quota-shield.git"
   },
   "bugs": {
-    "url": "https://github.com/huyntcua/codex-acp-shield/issues"
+    "url": "https://github.com/huyntcua/acp-quota-shield/issues"
   },
   "keywords": [
     "codex",
@@ -30,7 +30,7 @@
     "node": ">=22.0.0"
   },
   "bin": {
-    "codex-acp-shield": "./bin/codex-acp-shield.mjs"
+    "acp-quota-shield": "./bin/acp-quota-shield.mjs"
   },
   "exports": {
     ".": "./src/index.mjs",
@@ -60,7 +60,7 @@
     "test": "node --test \"test/*.test.mjs\"",
     "bench": "node benchmarks/run.mjs",
     "bench:check": "node benchmarks/run.mjs --check",
-    "check:syntax": "node --check bin/codex-acp-shield.mjs src/index.mjs src/shield/*.mjs src/bridge/*.mjs benchmarks/run.mjs"
+    "check:syntax": "node --check bin/acp-quota-shield.mjs src/index.mjs src/shield/*.mjs src/bridge/*.mjs benchmarks/run.mjs"
   },
   "dependencies": {}
 }

@@ -1,8 +1,13 @@
 # Changelog
 
-All notable changes to `codex-acp-shield` are documented in this file.
+All notable changes to `acp-quota-shield` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.2] - 2026-12-17
+
+### Changed
+- Renamed repository, npm package, CLI binary, and MCP server identifier to **`acp-quota-shield`** to reflect its vendor-neutral multi-core ACP/AI-agent bridge + Quota Shield scope.
 
 ## [1.0.1] - 2026-12-17
 
@@ -28,5 +33,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Deterministic cross-core session handoff (`handoff.mjs`), observation-masked cold replay (`replay.mjs`, `older.mjs`, `replay-result.mjs`), and native serializers for Codex `thread/inject_items` and Claude Code JSONL transcripts.
   - Stall-proof per-volume filesystem guard (`dirs.mjs`, `platform.mjs`) and CLI discovery (`clis.mjs`).
 - **CLI & Benchmarks**:
-  - Unified CLI (`bin/codex-acp-shield.mjs`) with `slim`, `run`, `hook`, `mcp`, `mcp-bridge`, `detect`, `handoff`, and `stats`.
+  - Unified CLI (`bin/acp-quota-shield.mjs`) with `slim`, `run`, `hook`, `mcp`, `mcp-bridge`, `detect`, `handoff`, and `stats`.
   - Reproducible benchmark suite (`benchmarks/run.mjs`) verifying compression ratios, latency, lossless roundtrips, and spill recall.

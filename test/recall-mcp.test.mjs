@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { grepSpill, listSpillFiles, readSpillSlice } from '../src/shield/recall.mjs';
 import { createShieldMcpHandler } from '../src/shield/mcp-server.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/codex-acp-shield.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin/acp-quota-shield.mjs', import.meta.url));
 
 test('recall: reads exact line slices, greps matches, and blocks path traversal / symlink escapes', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shield-recall-'));
@@ -76,7 +76,7 @@ test('MCP stdio server: initialize, tools/list, shield_compress, shield_read, sh
 
   try {
     const init = await rpc('initialize', { protocolVersion: '2025-06-18' });
-    assert.equal(init.result.serverInfo.name, 'codex-acp-shield');
+    assert.equal(init.result.serverInfo.name, 'acp-quota-shield');
 
     const listed = await rpc('tools/list', {});
     const names = listed.result.tools.map((t) => t.name);

@@ -1,6 +1,6 @@
-# codex-acp-shield
+# acp-quota-shield
 
-[![CI](https://github.com/huyntcua/codex-acp-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/huyntcua/codex-acp-shield/actions/workflows/ci.yml)
+[![CI](https://github.com/huyntcua/acp-quota-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/huyntcua/acp-quota-shield/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-brightgreen.svg)](https://nodejs.org)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](package.json)
@@ -18,7 +18,7 @@ Running coding agents (`codex`, `claude`, `copilot`, `opencode`, `agy`, `gemini`
 2. **Each coding CLI speaks a different protocol and locks in its own session.**
    `codex app-server` uses custom JSON-RPC thread/turn events, ACP agents (`copilot --acp`, `agy acp`, `opencode acp`, `gemini --experimental-acp`) diverge on MCP transport (HTTP vs stdio) and usage accounting, and switching runtimes mid-task normally loses context or wastes an LLM call summarizing transcripts.
 
-`codex-acp-shield` solves both in a single, auditable, **zero-dependency** Node.js 22+ package and CLI.
+`acp-quota-shield` solves both in a single, auditable, **zero-dependency** Node.js 22+ package and CLI.
 
 ---
 
@@ -75,8 +75,8 @@ Key safety guarantees enforced by tests:
 Requires **Node.js 22+**. Zero runtime dependencies (`npm install` is not required to run from source).
 
 ```bash
-git clone https://github.com/huyntcua/codex-acp-shield.git
-cd codex-acp-shield
+git clone https://github.com/huyntcua/acp-quota-shield.git
+cd acp-quota-shield
 npm test
 npm run bench
 ```
@@ -86,7 +86,7 @@ npm run bench
 Expose `shield_exec`, `shield_compress`, `shield_read`, and `shield_stats` over MCP stdio:
 
 ```bash
-node bin/codex-acp-shield.mjs mcp --strong --spill-dir ~/.cache/quota-shield
+node bin/acp-quota-shield.mjs mcp --strong --spill-dir ~/.cache/quota-shield
 ```
 
 **Example `~/.codex/config.toml` entry for OpenAI Codex CLI:**
@@ -94,7 +94,7 @@ node bin/codex-acp-shield.mjs mcp --strong --spill-dir ~/.cache/quota-shield
 ```toml
 [mcp_servers.quota_shield]
 command = "node"
-args = ["/path/to/codex-acp-shield/bin/codex-acp-shield.mjs", "mcp", "--strong"]
+args = ["/path/to/acp-quota-shield/bin/acp-quota-shield.mjs", "mcp", "--strong"]
 ```
 
 Pass `--no-exec` if you only want `shield_compress`, `shield_read`, and `shield_stats` without shell execution.
@@ -103,11 +103,11 @@ Pass `--no-exec` if you only want `shield_compress`, `shield_read`, and `shield_
 
 ```bash
 # Run a noisy test suite with Quota Shield + preserve exit code
-node bin/codex-acp-shield.mjs run --strong --stats -- npm test
+node bin/acp-quota-shield.mjs run --strong --stats -- npm test
 
 # Or pipe arbitrary output from stdin
 curl -s https://api.github.com/repos/openai/codex/issues | \
-  node bin/codex-acp-shield.mjs slim --strong --tool mcp__github__list_issues --stats
+  node bin/acp-quota-shield.mjs slim --strong --tool mcp__github__list_issues --stats
 ```
 
 ### 3. Drop-In Claude Code `PostToolUse` Hook
@@ -121,7 +121,7 @@ curl -s https://api.github.com/repos/openai/codex/issues | \
         "hooks": [
           {
             "type": "command",
-            "command": "node /path/to/codex-acp-shield/bin/codex-acp-shield.mjs hook --strong"
+            "command": "node /path/to/acp-quota-shield/bin/acp-quota-shield.mjs hook --strong"
           }
         ]
       }
@@ -134,13 +134,13 @@ curl -s https://api.github.com/repos/openai/codex/issues | \
 
 ```bash
 # Detect installed Codex, Claude, Copilot, Antigravity, OpenCode, Gemini CLIs
-node bin/codex-acp-shield.mjs detect
+node bin/acp-quota-shield.mjs detect
 
 # Convert a portable JSONL transcript to OpenAI Codex `thread/inject_items` format
-node bin/codex-acp-shield.mjs handoff --from claude --to codex --in session.jsonl --format codex --mask
+node bin/acp-quota-shield.mjs handoff --from claude --to codex --in session.jsonl --format codex --mask
 
 # Bridge a stdio-only MCP client to a loopback/HTTPS HTTP MCP server
-node bin/codex-acp-shield.mjs mcp-bridge http://127.0.0.1:8787/mcp/<token>
+node bin/acp-quota-shield.mjs mcp-bridge http://127.0.0.1:8787/mcp/<token>
 ```
 
 ---
@@ -150,7 +150,7 @@ node bin/codex-acp-shield.mjs mcp-bridge http://127.0.0.1:8787/mcp/<token>
 ### Unified Multi-Core Bridge (`Codex` + `ACP` + `Quota Shield`)
 
 ```js
-import { createBridge, createPromptQueue } from 'codex-acp-shield';
+import { createBridge, createPromptQueue } from 'acp-quota-shield';
 
 const bridge = createBridge({
   spillDir: '/tmp/quota-shield-spill',
@@ -185,7 +185,7 @@ console.log('Quota Shield savings:', bridge.stats('all').total);
 ### Cross-Core Handoff & Cold Replay
 
 ```js
-import { buildHandoff, replayItems, codexItems, claudeLines } from 'codex-acp-shield';
+import { buildHandoff, replayItems, codexItems, claudeLines } from 'acp-quota-shield';
 // Or use bridge.buildHandoff({ from: 'claude', to: 'codex', entries, format: 'codex', mask: true })
 ```
 
@@ -207,7 +207,7 @@ See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
 ## Roadmap
 
-- [ ] Publish to npm under `codex-acp-shield`
+- [ ] Publish to npm under `acp-quota-shield`
 - [x] Native `CSV` vs `grep` disambiguation when column 1 contains ISO-8601 timestamps (fixed in `v1.0.1`)
 - [ ] First-class `codex` hook / middleware plugin integration when Codex CLI exposes tool-output hooks
 - [ ] Streaming chunk compressor for very large (>16 MiB) build logs

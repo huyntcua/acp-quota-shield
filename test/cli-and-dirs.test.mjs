@@ -11,7 +11,7 @@ import { DiskStall, guarded, isStall, isStalled, resetGates } from '../src/bridg
 import { createBridge } from '../src/bridge/router.mjs';
 
 const execFileAsync = promisify(execFile);
-const BIN = fileURLToPath(new URL('../bin/codex-acp-shield.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('../bin/acp-quota-shield.mjs', import.meta.url));
 
 function runCli(args, { input = null } = {}) {
   return new Promise((resolve) => {

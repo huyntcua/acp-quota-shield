@@ -240,7 +240,7 @@ export async function acpAccount(core, login, env, signal, { onDevice, modelList
           resolve({ signedIn: true, label: spec.label });
         }
       });
-      send(1, 'initialize', { protocolVersion: 1, clientInfo: { name: 'codex-acp-shield', version: '1.0.0' } });
+      send(1, 'initialize', { protocolVersion: 1, clientInfo: { name: 'acp-quota-shield', version: '1.0.0' } });
     });
   } finally {
     rl.close();
@@ -748,7 +748,7 @@ export function acpQuery({ prompt, options: o = {} }) {
     child.on('exit', (code, sig) => end(inputDone && !cur ? null : new Error(`${label} exited (${sig || code})`)));
     readline.createInterface({ input: child.stdout }).on('line', onLine);
 
-    const init = await call('initialize', { protocolVersion: 1, clientInfo: { name: 'codex-acp-shield', version: '1.0.0' }, clientCapabilities: {} });
+    const init = await call('initialize', { protocolVersion: 1, clientInfo: { name: 'acp-quota-shield', version: '1.0.0' }, clientCapabilities: {} });
     const caps = init?.agentCapabilities || {};
     const mcpServer = caps.mcpCapabilities?.http ? { type: 'http', name: serverName, url: mcpSrv.url } : stdioBridgeServer(mcpSrv.url, { name: serverName });
     const meta = core === 'antigravity' && o.instructions ? { _meta: { antigravity: { systemPrompt: { append: o.instructions } } } } : {};

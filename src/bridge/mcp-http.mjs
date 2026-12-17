@@ -36,7 +36,7 @@ export async function runBridgeTool(tools, name, args, { prefix = 'bridge' } = {
   }
 }
 
-export async function mcpRpc(tools, m, { alwaysLoad = false, serverName = 'bridge', serverTitle = 'codex-acp-shield MCP bridge' } = {}) {
+export async function mcpRpc(tools, m, { alwaysLoad = false, serverName = 'bridge', serverTitle = 'acp-quota-shield MCP bridge' } = {}) {
   if (!m || typeof m !== 'object' || m.id === undefined || m.id === null) return null;
   const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result });
   switch (m.method) {

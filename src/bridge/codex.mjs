@@ -618,7 +618,7 @@ export function codexQuery({ prompt, options: o = {} }) {
     child.stderr.on('data', (d) => o.stderr?.(d));
     child.on('exit', (code, sig) => end(inputDone && !cur ? null : new Error(`Codex exited (${sig || code})`)));
     readline.createInterface({ input: child.stdout }).on('line', onLine);
-    await call('initialize', { clientInfo: { name: 'codex-acp-shield', title: null, version: '1.0.0' }, capabilities: { experimentalApi: true } });
+    await call('initialize', { clientInfo: { name: 'acp-quota-shield', title: null, version: '1.0.0' }, capabilities: { experimentalApi: true } });
     write({ method: 'initialized' });
     const acc = await call('account/read', {});
     if (!acc.account && acc.requiresOpenaiAuth && !o.byok) throw new Error(LOGIN_HINT);

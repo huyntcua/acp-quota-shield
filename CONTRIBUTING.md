@@ -1,6 +1,6 @@
-# Contributing to codex-acp-shield
+# Contributing to acp-quota-shield
 
-Thank you for your interest in contributing to `codex-acp-shield`!
+Thank you for your interest in contributing to `acp-quota-shield`!
 
 ## Guiding Principles
 
