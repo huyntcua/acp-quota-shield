@@ -18,38 +18,98 @@ Running coding agents (`claude`, `codex`, `agy`, `copilot`, `opencode`, `gemini`
 2. **Every coding CLI speaks a different protocol and locks in its own session.**
    `codex app-server` uses custom JSON-RPC thread/turn events, ACP runtimes (`copilot --acp`, `agy acp`, `opencode acp`, `gemini --experimental-acp`) diverge on MCP transport (HTTP vs stdio) and hook schemas, and switching runtimes mid-task usually drops state or wastes an LLM summarization turn.
 
-`acp-quota-shield` solves both in a single, auditable, **zero-dependency** Node.js 22+ package (~100 KB tarball, 28 files).
+`acp-quota-shield` solves both in a single, auditable, **zero-dependency** Node.js 22+ package (~114 KB tarball, 31 files).
 
 ---
 
 ## Architecture
 
-```text
-                    ┌──────────────────────────────────────────┐
-                    │   CLI / Hooks / MCP Server / Host App    │
-                    │  • Claude Code: PostToolUse (`hook`)     │
-                    │  • Antigravity & Codex: PreToolUse       │
-                    │    command rewriting (`pre-hook`)        │
-                    │  • Any MCP client: `mcp` stdio server    │
-                    └────────────────────┬─────────────────────┘
-                                         │
-          ┌──────────────────────────────┴──────────────────────────────┐
-          ▼                                                             ▼
-┌────────────────────────────────────┐        ┌──────────────────────────────────────────┐
-│           Quota Shield             │        │       Multi-Core ACP / Codex Bridge      │
-│ src/shield/{slim,crush,recall,     │        │  src/bridge/{codex,acp,mcp-http,router}  │
-│             pre-hook,mcp-server}   │        │                                          │
-├────────────────────────────────────┤        ├──────────────────────────────────────────┤
-│ • Lossless tier (100% reversible): │        │ • Codex `codex app-server` JSON-RPC      │
-│   tab deltas, reminder dedupe,     │◄──────►│   isolated multi-profile CODEX_HOME (1-5)│
-│   JSON @table, run/ref collapsing  │ inline │ • ACP JSON-RPC runtime (Copilot, Agy,    │
-│ • Strong tier (crush.mjs):         │ shield │   OpenCode, Gemini, custom ACP CLIs)     │
-│   CI logs, JSON/CSV/SQL/MD tables, │        │ • Loopback HTTP MCP + stdio→HTTP bridge  │
-│   multi & single-file grep, diffs  │        │ • Symlink-safe workspace edit guard &    │
-│   (100% +/- kept), HTML, path tree │        │   stall-proof per-volume FS guard        │
-│ • Lossless spill-to-disk (0600) +  │        │ • Cross-core handoff & cold replay       │
-│   realpath-guarded `shield_read`   │        │   (`codexItems`, `claudeLines`, masking) │
-└────────────────────────────────────┘        └──────────────────────────────────────────┘
+### 1. System Overview
+
+```mermaid
+flowchart TB
+    subgraph Entry["Entrypoints and Agent Integrations"]
+        CLAUDE["Claude Code
+PostToolUse (hook)"]
+        PRE["Antigravity (agy) & OpenAI Codex
+PreToolUse command rewrite (pre-hook)"]
+        MCPCLI["MCP Clients (Codex, Cursor, Cline, OpenCode)
+Stdio MCP server (mcp)"]
+        CLI["CLI & Setup
+init · doctor · run · slim · handoff · stats"]
+        HOST["Host Apps & Orchestrators
+createBridge() Node API"]
+    end
+
+    subgraph Shield["Quota Shield (src/shield/)"]
+        GATE["Safety & Setup (pre-hook.mjs · setup.mjs)
+Bypass viewers, daemons, and high-risk cmds"]
+        SLIM["Lossless Tier (slim.mjs)
+Tab deltas · reminder dedupe · JSON @table · runs"]
+        CRUSH["Strong Tier (crush.mjs)
+CI logs · JSON/CSV/SQL tables · single/multi grep · diffs · JVM stacks · HTML"]
+        STREAM["Streaming Tier (stream.mjs)
+O(1)-RAM >4 MiB log compressor"]
+        RECALL["Spill & Recall (recall.mjs · mcp-server.mjs)
+Mode-0600 disk spill · realpath-guarded shield_read"]
+    end
+
+    subgraph Bridge["Multi-Core Bridge (src/bridge/)"]
+        ROUTER["Unified Router (router.mjs · clis.mjs · dirs.mjs)
+CLI discovery · stall-proof per-volume FS guard"]
+        CODEX["Codex Runtime (codex.mjs)
+codex app-server · isolated CODEX_HOME 1-5"]
+        ACP["ACP Runtime (acp.mjs · mcp-http.mjs)
+Copilot · Antigravity · OpenCode · Gemini · Goose · Zed ACP
+Loopback 127.0.0.1 HTTP MCP + stdio bridge"]
+        HANDOFF["Zero-LLM Memory Layer (handoff · replay · checkpoint)
+Cross-core handoff & mid-session checkpoints"]
+    end
+
+    CLAUDE --> SLIM
+    PRE --> GATE --> SLIM
+    MCPCLI --> RECALL
+    CLI --> GATE
+    CLI --> SLIM
+    HOST --> ROUTER
+
+    SLIM --> CRUSH --> RECALL
+    SLIM --> STREAM --> RECALL
+
+    ROUTER --> CODEX
+    ROUTER --> ACP
+    ROUTER --> HANDOFF
+    CODEX -. "inline shield" .-> SLIM
+    ACP -. "inline shield" .-> SLIM
+```
+
+### 2. Source-Time Compression Data Flow (Why Prompt Cache Stays Intact)
+
+```mermaid
+flowchart LR
+    RAW["Tool / Shell Output
+(before entering context)"] --> CHECK{"Viewer or
+High-Risk Cmd?"}
+    CHECK -- "Yes (cat, sed -n, rm -rf...)" --> PASS["Pass Through Verbatim
+(never modified or auto-allowed)"]
+    CHECK -- "No" --> SIZE{"Output Size?"}
+    SIZE -- "<= 4 MiB" --> LOSS["Lossless Tier (slim.mjs)
+Tab deltas · JSON @table · runs"]
+    LOSS --> STRONG{"Strong mode &
+worth crushing?"}
+    STRONG -- "No" --> MODEL
+    STRONG -- "Yes" --> CRUSH2["Strong Crush (crush.mjs)
+Keep errors, outliers, 100% diff +/-"]
+    SIZE -- "> 4 MiB" --> STRM["StreamCompressor (stream.mjs)
+O(1)-RAM line scanner"]
+    CRUSH2 --> SPILL["Write Lossless Spill First
+(mode 0600, auto-pruned)"]
+    STRM --> SPILL
+    SPILL --> MODEL["Compact View + Spill Path
+Appended to Model Context
+(KV Prompt Cache Intact)"]
+    MODEL -. "on demand only" .-> READ["shield_read (recall.mjs)
+Exact line slice or grep"]
 ```
 
 ---
@@ -87,7 +147,7 @@ Below is a direct architectural and metric comparison against **[Headroom](https
 | **Interception layer** | **At the source**: `PostToolUse` (Claude), `PreToolUse` command rewrite (Antigravity / Codex), `mcp` stdio, CLI `run` | **Local HTTP proxy** (`ANTHROPIC_BASE_URL` / `headroom wrap`) + Python/TS SDK & MCP | **End of context window** (rewrites conversation history via LLM call) |
 | **Prompt cache (KV cache)** | **100% immutable prefix by design** — prior turns are never rewritten | Uses `CacheAligner` to stabilize prefixes on rewritten history; proxy edge cases can still shift cache ratios | **Breaks prompt cache** — next turn must re-write the new summary prefix |
 | **Subscription / OAuth CLI support** | **Native** — works directly with Claude Code, `codex app-server`, `agy acp`, Copilot without overriding API base URLs | Strongest on API-key / custom `BASE_URL` HTTP traffic; OAuth/proprietary CLI transports need workarounds | Native per provider |
-| **Runtime & footprint** | **0 runtime dependencies**, Node.js ≥ 22, ~100 KB tarball, no background proxy required | Python/pip dependency stack + local proxy daemon (`headroom proxy`) | Provider-managed |
+| **Runtime & footprint** | **0 runtime dependencies**, Node.js ≥ 22, ~114 KB tarball (31 files), no background proxy required | Python/pip dependency stack + local proxy daemon (`headroom proxy`) | Provider-managed |
 | **Local compression latency** | **~0.9–37 ms** per workload (**66.9 ms** total for 242 KB across 8 workloads) | **0.2–2 ms** micro-benchmarks (JSON SDK); **15–50 ms** median full proxy pipeline overhead *(published)* | Multi-second LLM summarization round-trip |
 | **Structured / log savings** | **90.0–99.3%** measured on CI logs, JSON arrays, CSV tables, HTML docs (**93.9%** combined) | **45–95%** on JSON arrays/logs; **20–40%** typical coding tasks *(published)* | Variable (lossy summary) |
 | **`grep` & `git diff` handling** | **81.8–92.9%** on single & multi-file `grep`; **59.2%** on context-heavy diffs keeping 100% `+`/`-` lines | Docs note source code & grep outputs are frequently passed through unchanged | Summarized away when compacted |
