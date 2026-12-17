@@ -126,7 +126,7 @@ test('CLI pre-hook + run --shell-b64 E2E: compresses noisy output, preserves non
   const statsFile = path.join(root, 'stats.json');
   try {
     // Complex shell command with quotes, pipe, stderr, and non-zero exit code 3
-    const noisyCmd = `node -e "for (let i = 0; i < 400; i++) console.log('2026-12-17T00:00:00Z INFO ok step ' + i); console.log('ERROR: critical failure at module X'); process.exit(3);"`;
+    const noisyCmd = `node -e "for (let i = 0; i < 400; i++) console.log('2026-12-17T00:00:00Z INFO ok step ' + i); console.log('ERROR: critical failure at module X'); process.exitCode = 3;"`;
 
     // 1. Antigravity PreToolUse hook CLI
     const agyRaw = execFileSync(
