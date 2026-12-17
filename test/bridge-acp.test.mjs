@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  ACP_CORES,
   acpFileHint,
   acpModelId,
   acpQuery,
@@ -13,6 +14,7 @@ import {
   resultOf,
   toolOf,
 } from '../src/bridge/acp.mjs';
+import { CLI_SPECS } from '../src/bridge/clis.mjs';
 import { createPromptQueue } from '../src/bridge/router.mjs';
 import { Slimmer } from '../src/shield/slim.mjs';
 
@@ -238,6 +240,69 @@ test('ACP bridge E2E: HTTP MCP, stdio-to-HTTP MCP bridge, strict permission vali
     }
     assert.equal(res2[0].session_id, 'prev_sess_99');
     assert.equal(res2[0].result, 'MCP:pong:v1');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('ACP adapters: Goose and Zed ACP profiles (goose, claude-acp, codex-acp) spawn with verified args and shield outputs', async () => {
+  // Verify adapter registrations in both ACP_CORES and CLI_SPECS
+  assert.deepEqual(ACP_CORES.goose.args, ['acp']);
+  assert.deepEqual(ACP_CORES['claude-acp'].args, []);
+  assert.deepEqual(ACP_CORES['codex-acp'].args, []);
+  assert.ok(CLI_SPECS.goose && CLI_SPECS['claude-acp'] && CLI_SPECS['codex-acp']);
+  assert.equal(acpModelId('goose', 'goose:claude-sonnet-4'), 'claude-sonnet-4');
+  assert.equal(acpModelId('claude-acp', 'claude-acp:claude-opus-4'), 'claude-opus-4');
+  assert.equal(acpModelId('codex-acp', 'codex-acp:gpt-5-codex'), 'gpt-5-codex');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-goose-zed-'));
+  try {
+    // Fake binary that echoes process.argv.slice(2) on ACK so we verify exact adapter CLI flags
+    const bin = path.join(tmp, 'fake-adapter');
+    fs.writeFileSync(
+      bin,
+      `#!${process.execPath}
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
+const argvStr = JSON.stringify(process.argv.slice(2));
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: m.id, result: { agentCapabilities: { mcpCapabilities: { http: false } } } });
+  } else if (m.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's_adapter', modes: { currentModeId: 'default', availableModes: [{ id: 'default' }] } } });
+  } else if (m.method === 'session/set_model' || m.method === 'session/set_mode') {
+    send({ jsonrpc: '2.0', id: m.id, result: { ok: true } });
+  } else if (m.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's_adapter', update: { sessionUpdate: 'agent_message_chunk', content: { text: 'ARGV:' + argvStr } } } });
+    send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: { inputTokens: 30, outputTokens: 10, totalTokens: 40 } } });
+  }
+});
+`,
+      { mode: 0o700 },
+    );
+
+    const cases = [
+      { core: 'goose', model: 'goose:demo', expectedArgs: ['acp'] },
+      { core: 'claude-acp', model: 'claude-acp:demo', expectedArgs: [] },
+      { core: 'codex-acp', model: 'codex-acp:demo', expectedArgs: [] },
+    ];
+    for (const c of cases) {
+      const q = createPromptQueue();
+      q.push('PING');
+      q.close();
+      let finalResult = null;
+      for await (const ev of acpQuery({
+        prompt: q.iterable,
+        options: { core: c.core, bin, cwd: tmp, model: c.model, permissionMode: 'default' },
+      })) {
+        if (ev.type === 'result') finalResult = ev;
+      }
+      assert.ok(finalResult, `Expected result event for ${c.core}`);
+      assert.equal(finalResult.result, `ARGV:${JSON.stringify(c.expectedArgs)}`);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -21,6 +21,9 @@ export const CORE_LABEL = {
   antigravity: 'Antigravity',
   opencode: 'OpenCode',
   gemini: 'Gemini CLI',
+  goose: 'Goose',
+  'claude-acp': 'Zed Claude Code ACP',
+  'codex-acp': 'Zed Codex ACP',
   ollama: 'Ollama',
   acp: 'ACP',
 };
