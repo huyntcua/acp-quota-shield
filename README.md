@@ -112,9 +112,11 @@ node bin/acp-quota-shield.mjs init --client all
 # Run offline health diagnostics (Node version, 0600 spill permissions, safety self-test, hooks)
 node bin/acp-quota-shield.mjs doctor
 
-# View cumulative savings as a terminal table
-node bin/acp-quota-shield.mjs stats --file /path/to/stats.json --pretty
+# View estimated token savings for the last seven local calendar days
+node bin/acp-quota-shield.mjs stats --file /path/to/stats.json --range 7d --pretty
 ```
+
+See the [token savings guide](docs/TOKEN_SAVINGS.md) to enable collection for hooks, CLI commands, and MCP, and to read the terminal and JSON reports.
 
 ### 1. Automatic `PreToolUse` Compression Hook (Antigravity `agy` & OpenAI Codex)
 

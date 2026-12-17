@@ -374,7 +374,10 @@ export function formatStatsReport(report, { range = 'all' } = {}) {
   const hits = Number(t.hit) || 0;
   const before = Number(t.before) || 0;
   const saved = Number(t.saved) || 0;
-  const tokens = Number(t.tokens) || 0;
+  const tokensSaved = Number(t.tokensSaved ?? t.tokens) || 0;
+  const tokensBefore = Number(t.tokensBefore) || 0;
+  const tokensAfter = t.tokensAfter ?? (tokensBefore - tokensSaved);
+  const tokenSavePct = tokensBefore ? ((tokensSaved / tokensBefore) * 100).toFixed(1) : '0.0';
   const hitPct = calls ? ((hits / calls) * 100).toFixed(1) : '0.0';
   const savePct = before ? ((saved / before) * 100).toFixed(1) : '0.0';
   const lines = [
@@ -382,18 +385,20 @@ export function formatStatsReport(report, { range = 'all' } = {}) {
     '------------------------------------------------------------',
     `Tool calls scanned : ${calls.toLocaleString('en-US')} (${hits.toLocaleString('en-US')} compressed, ${hitPct}% hit rate)`,
     `Characters saved   : ${saved.toLocaleString('en-US')} / ${before.toLocaleString('en-US')} (-${savePct}%)`,
-    `Est. tokens saved  : ~${tokens.toLocaleString('en-US')} tokens`,
+    `Est. tokens saved  : ~${tokensSaved.toLocaleString('en-US')} tokens (${tokenSavePct}%)`,
+    `Est. tokens before : ~${tokensBefore.toLocaleString('en-US')}`,
+    `Est. tokens after  : ~${tokensAfter.toLocaleString('en-US')}`,
     `Breakdown (chars)  : crush=${(t.crush || 0).toLocaleString('en-US')}, tabs=${(t.tabs || 0).toLocaleString('en-US')}, json=${(t.json || 0).toLocaleString('en-US')}, repeats=${(t.repeats || 0).toLocaleString('en-US')}, reminders=${(t.reminders || 0).toLocaleString('en-US')}`,
   ];
   const entries = Object.entries(report?.byBot || {}).sort((a, b) => (b[1].saved || 0) - (a[1].saved || 0));
   if (entries.length) {
     lines.push('');
     lines.push('By agent / session:');
-    lines.push(`  ${'ID'.padEnd(20)} ${'Calls'.padStart(7)} ${'Hits'.padStart(6)} ${'Saved%'.padStart(7)} ${'Est. Tokens'.padStart(12)}`);
+    lines.push(`  ${'ID'.padEnd(20)} ${'Calls'.padStart(7)} ${'Hits'.padStart(6)} ${'Saved%'.padStart(7)} ${'Tokens saved (est.)'.padStart(19)}`);
     for (const [id, c] of entries) {
       const pct = c.before ? `${((c.saved / c.before) * 100).toFixed(1)}%` : '0.0%';
       lines.push(
-        `  ${id.slice(0, 20).padEnd(20)} ${String(c.n || 0).padStart(7)} ${String(c.hit || 0).padStart(6)} ${pct.padStart(7)} ${String(c.tokens || 0).padStart(12)}`,
+        `  ${id.slice(0, 20).padEnd(20)} ${String(c.n || 0).padStart(7)} ${String(c.hit || 0).padStart(6)} ${pct.padStart(7)} ${(c.tokensSaved ?? c.tokens ?? 0).toLocaleString('en-US').padStart(19)}`,
       );
     }
   }

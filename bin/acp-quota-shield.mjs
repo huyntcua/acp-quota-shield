@@ -21,7 +21,7 @@ const HELP = `acp-quota-shield v${VERSION}
 Multi-core ACP / Codex bridge + Quota Shield (zero-dependency Node.js CLI)
 
 Usage:
-  acp-quota-shield slim [--strong] [--tool <name>] [--command <cmd>] [--spill-dir <dir>] [--stats]
+  acp-quota-shield slim [--strong] [--tool <name>] [--command <cmd>] [--spill-dir <dir>] [--stats-file <file>] [--stats]
       Compress tool output read from stdin and print the result to stdout.
 
   acp-quota-shield run [--strong] [--spill-dir <dir>] [--stats-file <file>] [--bot-id <id>] [--stats] (-- <command...> | --shell-b64 <base64>)
@@ -52,7 +52,8 @@ Usage:
       Convert a portable JSONL transcript into a cross-core handoff payload or native replay format.
 
   acp-quota-shield stats --file <stats.json> [--range 24h|7d|30d|all] [--pretty]
-      Display cumulative Quota Shield savings from a stats JSON file (JSON or terminal table).
+      Display estimated token and character savings from a stats JSON file.
+      Ranges use local calendar days (24h means today).
 `;
 
 function parseFlags(argv) {
@@ -227,20 +228,23 @@ async function cmdRun(argv) {
 
   let outStdout = outFin.text;
   let outStderr = errFin.text;
-  let before = (outFin.streamed ? outFin.totalChars : outFin.text.length) + (errFin.streamed ? errFin.totalChars : errFin.text.length);
+  const before = (outFin.streamed ? outFin.totalChars : outFin.text.length) + (errFin.streamed ? errFin.totalChars : errFin.text.length);
   let saved = (outFin.streamed ? outFin.saved : 0) + (errFin.streamed ? errFin.saved : 0);
 
   if (outFin.streamed || errFin.streamed) {
-    slimmer.stats.add(botId, { n: 1, hit: 1, before, tabsBefore: 0, tabs: 0, reminders: 0, json: 0, repeats: 0, crush: saved });
-    // Still slim the non-streamed channel if only one exceeded the streaming threshold
-    if (!outFin.streamed && outFin.text) {
-      const r = slimmer.apply({ tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: outFin.text, session_id: botId }, { botId, strong });
-      if (r) { outStdout = r.output; saved += r.saved; }
+    const res = slimmer.apply({
+      tool_name: 'Bash',
+      tool_input: { command: commandStr },
+      tool_response: { stdout: outFin.streamed ? '' : outFin.text, stderr: errFin.streamed ? '' : errFin.text },
+      session_id: botId,
+    }, { botId, strong, recordStats: false });
+    const crush = saved + (res?.by.crush ?? 0);
+    if (res) {
+      if (!outFin.streamed) outStdout = res.output.stdout;
+      if (!errFin.streamed) outStderr = res.output.stderr;
+      saved += res.saved;
     }
-    if (!errFin.streamed && errFin.text) {
-      const r = slimmer.apply({ tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: errFin.text, session_id: botId }, { botId, strong });
-      if (r) { outStderr = r.output; saved += r.saved; }
-    }
+    slimmer.stats.add(botId, { ...res?.by, n: 1, hit: 1, before, crush });
     slimmer.flush();
   } else {
     const res = slimmer.apply(
@@ -432,8 +436,20 @@ function cmdStats(argv) {
     process.exit(2);
   }
   const slimmer = new Slimmer({ file: flags.file });
-  const range = typeof flags.range === 'string' ? flags.range : 'all';
-  const report = slimmer.report(range);
+  const range = flags.range ?? 'all';
+  const rangeDays = { '24h': 1, '7d': 7, '30d': 30 };
+  if (range !== 'all' && !Object.hasOwn(rangeDays, range)) {
+    process.stderr.write('Invalid stats range. Use 24h, 7d, 30d, or all.\n');
+    process.exit(2);
+  }
+  let dates;
+  if (range !== 'all') {
+    const from = new Date();
+    const to = from.toLocaleDateString('sv-SE');
+    from.setDate(from.getDate() - rangeDays[range] + 1);
+    dates = { from: from.toLocaleDateString('sv-SE'), to };
+  }
+  const report = slimmer.report(dates);
   if (flags.pretty) {
     process.stdout.write(formatStatsReport(report, { range }));
   } else {

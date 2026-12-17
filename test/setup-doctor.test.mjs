@@ -156,6 +156,7 @@ test('CLI stats --pretty: renders readable savings summary and per-agent table',
       JSON.stringify({
         v: 1,
         days: {
+          '2000-01-01': { archived: { n: 1, hit: 1, before: 100, crush: 50 } },
           [today]: {
             'bot-web': { n: 20, hit: 6, before: 40000, tabsBefore: 0, tabs: 0, reminders: 0, json: 4000, repeats: 2000, crush: 24000 },
             'bot-api': { n: 10, hit: 2, before: 12000, tabsBefore: 0, tabs: 0, reminders: 0, json: 0, repeats: 1000, crush: 5000 },
@@ -163,11 +164,23 @@ test('CLI stats --pretty: renders readable savings summary and per-agent table',
         },
       }),
     );
-    const out = execFileSync(process.execPath, [CLI, 'stats', '--file', statsFile, '--range', 'all', '--pretty'], { encoding: 'utf8' });
-    assert.match(out, /Quota Shield Savings \(all\)/);
+    const args = [CLI, 'stats', '--file', statsFile, '--range', '7d'];
+    const out = execFileSync(process.execPath, [...args, '--pretty'], { encoding: 'utf8' });
+    assert.match(out, /Quota Shield Savings \(7d\)/);
     assert.match(out, /30 \(8 compressed, 26\.7% hit rate\)/);
+    assert.match(out, /Est\. tokens saved\s+: ~18,360 tokens \(69\.2%\)/);
+    assert.match(out, /Est\. tokens before\s+: ~26,520/);
+    assert.match(out, /Est\. tokens after\s+: ~8,160/);
     assert.match(out, /bot-web/);
     assert.match(out, /bot-api/);
+    const { total, byBot } = JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8' }));
+    assert.equal(total.tokensSaved, 18360);
+    assert.equal(total.tokens, total.tokensSaved);
+    assert.equal(total.tokensBefore - total.tokensAfter, total.tokensSaved);
+    assert.equal(byBot['bot-web'].tokensSaved, 15300);
+    assert.equal(byBot.archived, undefined);
+    const all = JSON.parse(execFileSync(process.execPath, [CLI, 'stats', '--file', statsFile], { encoding: 'utf8' }));
+    assert.equal(all.byBot.archived.tokensSaved, 26);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
