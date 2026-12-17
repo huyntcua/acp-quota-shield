@@ -33,6 +33,52 @@ To disable shell execution and expose compression/recall tools only, append `--n
 
 ---
 
+## 1b. Automatic `PreToolUse` Compression Hook (Antigravity & Codex)
+
+When you want shell commands to be compressed automatically without asking the model to invoke `shield_exec` explicitly, use `acp-quota-shield pre-hook`. It rewrites eligible shell commands via `run --strong --shell-b64 <base64>` before execution while leaving viewers (`cat`, `sed -n`, `head`, `tail`, `nl`), daemon/interactive commands, and high-risk/destructive commands completely untouched.
+
+### Antigravity CLI (`.agents/hooks.json`)
+
+```json
+{
+  "quota-shield": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /path/to/acp-quota-shield/bin/acp-quota-shield.mjs pre-hook --client agy --strong --spill-dir /tmp/quota-shield-spill"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### OpenAI Codex CLI (`.codex/hooks.json`)
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node /path/to/acp-quota-shield/bin/acp-quota-shield.mjs pre-hook --client codex --strong --spill-dir /tmp/quota-shield-spill"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+---
+
 ## 2. Driving `codex app-server` Programmatically with Multi-Profile Isolation
 
 `src/bridge/codex.mjs` spawns `codex app-server` with an isolated `CODEX_HOME` (profiles `1..5`) so host orchestrators do not collide with your interactive `~/.codex` configuration or ambient `OPENAI_*` environment variables:
