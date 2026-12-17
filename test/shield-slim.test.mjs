@@ -153,3 +153,41 @@ test('Quota Shield strong: spills lossless copy with mode 0600, persists stats, 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Quota Shield strong: compresses medium context-heavy git diff and single-file grep with exact spill', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shield-diff-grep-'));
+  try {
+    const slimmer = new Slimmer({ dir: root });
+    const diff = Array.from({ length: 4 }, (_, i) => [
+      `diff --git a/src/mod_${i}.mjs b/src/mod_${i}.mjs`,
+      `index 1234567..89abcde 100644`,
+      `--- a/src/mod_${i}.mjs`,
+      `+++ b/src/mod_${i}.mjs`,
+      `@@ -20,10 +20,10 @@ export function run_${i}() {`,
+      ...Array.from({ length: 4 }, (_, k) => `   const ctxBefore_${i}_${k} = readRuntimeOption('flag_${k}', state);`),
+      `-  const mode = 'legacy_${i}';`,
+      `+  const mode = 'strict_${i}';`,
+      ...Array.from({ length: 4 }, (_, k) => `   const ctxAfter_${i}_${k} = emitAuditEvent('step_${k}', state);`),
+    ].join('\n')).join('\n');
+
+    const resDiff = slimmer.apply(
+      { tool_name: 'Bash', tool_input: { command: "sed -i '' 's/legacy/strict/g' src/mod_*.mjs && git diff" }, tool_response: diff },
+      { botId: 'b-diff', strong: true },
+    );
+    assert.ok(resDiff && resDiff.saved > 1000, 'Context-heavy medium diff after sed -i should compress');
+    for (let i = 0; i < 4; i++) {
+      assert.ok(resDiff.output.includes(`-  const mode = 'legacy_${i}';`));
+      assert.ok(resDiff.output.includes(`+  const mode = 'strict_${i}';`));
+    }
+
+    const singleGrep = Array.from({ length: 70 }, (_, i) => `${(i + 1) * 15}:  const result_${i} = computeWidget(payload_${i}, config);`).join('\n');
+    const resGrep = slimmer.apply(
+      { tool_name: 'Bash', tool_input: { command: 'rg -n computeWidget src/widgets.mjs' }, tool_response: singleGrep },
+      { botId: 'b-diff', strong: true },
+    );
+    assert.ok(resGrep && resGrep.saved > 2500, 'Single-file grep output should compress strongly');
+    assert.ok(resGrep.output.includes('Single-file search (70 matches'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

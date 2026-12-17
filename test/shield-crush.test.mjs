@@ -107,6 +107,103 @@ test('crush: wraps ultra-long lines without dropping characters and detects view
   assert.equal(wrapped.replace(/\n/g, ''), long);
 
   assert.equal(isViewer('cat README.md', 'Bash'), true);
+  assert.equal(isViewer('cat README.md 2>/dev/null', 'Bash'), true);
   assert.equal(isViewer('sed -n 1,40p src/index.mjs', 'Bash'), true);
   assert.equal(isViewer('npm test', 'Bash'), false);
+
+  // Heredoc writes (`cat > file <<EOF`) and heredoc body keywords must not trigger isViewer
+  assert.equal(
+    isViewer("cat > query.sql <<'EOF'\nselect * from jobs;\nopen('x')\nEOF\nrg -n status logs.txt", 'Bash'),
+    false,
+  );
+  // Real `cat` after a heredoc write must still be protected as a viewer
+  assert.equal(
+    isViewer("cat > query.sql <<'EOF'\nselect 1;\nEOF\ncat src/index.mjs", 'Bash'),
+    true,
+  );
+  // In-place `sed -i` / `--in-place` mutates files rather than displaying them
+  assert.equal(isViewer("sed -i '' 's/old/new/g' src/app.mjs && git diff", 'Bash'), false);
+  assert.equal(isViewer("sed --in-place 's/old/new/g' src/app.mjs && git diff", 'Bash'), false);
+});
+
+test('crush: compresses single-file grep results, preserves rare errors, and ignores timestamps', () => {
+  const lines = [];
+  for (let i = 1; i <= 90; i++) {
+    const ln = i * 12;
+    if (i === 44) lines.push(`${ln}:  throw new Error('token budget overflow');`);
+    else lines.push(`${ln}:  const token_${i} = normalizeToken(input, options); // handler step ${i}`);
+  }
+  const raw = lines.join('\n');
+  const r = crush(raw, { command: 'rg -n normalizeToken src/engine.mjs', tool: 'Bash' });
+  assert.ok(r && r.kind === 'search');
+  assert.ok(r.body.length < raw.length * 0.4);
+  assert.match(r.body, /Single-file search \(90 matches/);
+  assert.match(r.body, /token budget overflow/);
+
+  // Medium single-file grep with heavy context lines (< 3KB) trims context while keeping all matches
+  const ctxLines = [];
+  for (let i = 0; i < 8; i++) {
+    const base = 100 + i * 20;
+    ctxLines.push(`${base - 2}-  // preceding boilerplate comment line for context padding ${i}`);
+    ctxLines.push(`${base - 1}-  const prev_${i} = prepareContext(state, config, flags);`);
+    ctxLines.push(`${base}:  const matched_${i} = resolveTarget(item_${i});`);
+    ctxLines.push(`${base + 1}-  const next_${i} = finalizeContext(state, config, flags);`);
+    ctxLines.push(`${base + 2}-  // trailing boilerplate comment line for context padding ${i}`);
+  }
+  const ctxRaw = ctxLines.join('\n');
+  assert.ok(ctxRaw.length > 1500 && ctxRaw.length < 3000);
+  const rc = crush(ctxRaw, { command: 'rg -n -C 2 resolveTarget src/app.mjs', tool: 'Bash' });
+  assert.ok(rc && rc.kind === 'search');
+  for (let i = 0; i < 8; i++) assert.ok(rc.body.includes(`matched_${i}`), `Match ${i} must be preserved`);
+  assert.ok(rc.body.length < ctxRaw.length * 0.5);
+
+  // Medium multi-file grep (< 3KB) with repeated long path groups losslessly
+  const longPath = 'packages/core/src/services/authentication/providers/oauth/token-validator.mjs';
+  const mfRaw = Array.from({ length: 24 }, (_, i) => `${longPath}:${10 + i * 5}:  validate(${i});`).join('\n');
+  assert.ok(mfRaw.length > 1800 && mfRaw.length < 3000);
+  const rmf = crush(mfRaw, { command: 'rg -n validate packages', tool: 'Bash' });
+  assert.ok(rmf && rmf.kind === 'search' && rmf.lossy === false);
+  assert.ok(rmf.body.length < mfRaw.length * 0.5);
+
+  // Timestamp-prefixed lines (HH:MM:SS) must not be misclassified as single-file grep
+  const tsLog = Array.from({ length: 40 }, (_, i) => `${String(10 + Math.floor(i / 20)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00 worker heartbeat ok ${i}`).join('\n');
+  const rts = crush(tsLog, { command: 'app --logs', tool: 'Bash' });
+  assert.notEqual(rts?.kind, 'search');
+});
+
+test('crush: handles single-hunk lockfile diffs and context-heavy medium diffs without dropping changes', () => {
+  // Single-hunk lockfile diff
+  const lockDiff = [
+    'diff --git a/package-lock.json b/package-lock.json',
+    'index 1111111..2222222 100644',
+    '--- a/package-lock.json',
+    '+++ b/package-lock.json',
+    '@@ -1,60 +1,60 @@',
+    ...Array.from({ length: 30 }, (_, i) => `-    "dep-${i}": "1.0.${i}",\n+    "dep-${i}": "1.1.${i}",`),
+  ].join('\n');
+  const rLock = crush(lockDiff, { command: 'git diff', tool: 'Bash' });
+  assert.ok(rLock && rLock.kind === 'diff');
+  assert.match(rLock.body, /lock\/generated file/);
+  assert.ok(rLock.body.length < lockDiff.length * 0.3);
+
+  // Medium context-heavy diff (3-5 KB) keeps every +/- line and marks allChangesKept
+  const medDiff = Array.from({ length: 5 }, (_, i) => [
+    `diff --git a/src/service_${i}.mjs b/src/service_${i}.mjs`,
+    `index aaaaaaa..bbbbbbb 100644`,
+    `--- a/src/service_${i}.mjs`,
+    `+++ b/src/service_${i}.mjs`,
+    `@@ -10,12 +10,12 @@ export function handle_${i}(req, res) {`,
+    ...Array.from({ length: 5 }, (_, k) => `   const unchangedContextLine_${i}_${k} = loadConfigValue('option_${k}', defaults);`),
+    `-  return oldHandler(${i});`,
+    `+  return newHandler(${i});`,
+    ...Array.from({ length: 5 }, (_, k) => `   const trailingContextLine_${i}_${k} = recordMetricValue('metric_${k}', req.id);`),
+  ].join('\n')).join('\n');
+  assert.ok(medDiff.length > 3500 && medDiff.length < 6000);
+  const rMed = crush(medDiff, { command: 'git diff', tool: 'Bash' });
+  assert.ok(rMed && rMed.kind === 'diff' && rMed.allChangesKept === true);
+  assert.ok(rMed.body.length < medDiff.length * 0.5);
+  for (let i = 0; i < 5; i++) {
+    assert.ok(rMed.body.includes(`-  return oldHandler(${i});`));
+    assert.ok(rMed.body.includes(`+  return newHandler(${i});`));
+  }
 });

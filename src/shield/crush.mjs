@@ -601,6 +601,8 @@ export function relayJson(text) {
 
 const G_NUM = /^([^\s:][^:\n]*):(\d+):(.*)$/;
 const G_PLAIN = /^([^\s:][^:\n]*):(.*)$/;
+const G_SINGLE = /^([1-9]\d{0,6})([:-])(.*)$/;
+const TIME_AFTER_NUM = /^\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?:\s|$)/;
 const ISO_HOUR_PREFIX = /^\d{4}-\d{2}-\d{2}T\d{2}$/;
 const looksLikePath = (p) => !ISO_HOUR_PREFIX.test(p) && /\p{L}/u.test(p) && (!/\s/.test(p) || /[/.]/.test(p));
 
@@ -622,7 +624,8 @@ function trimContext(text, list) {
   const cands = [];
   for (const f of list) {
     f.show.clear();
-    used += f.path.length + 45; // " (3 matches, 5 of 12 context lines shown)"
+    const label = f.single ? 'Single-file search' : f.path;
+    used += label.length + 45; // " (3 matches, 5 of 12 context lines shown)"
     const at = f.items.filter((it) => it.sep === ':').map((it) => Number(it.n));
     f.items.forEach((it, i) => {
       if (it.sep === ':') {
@@ -656,11 +659,43 @@ function trimContext(text, list) {
   for (const f of list) {
     const k = f.items.length;
     const shown = f.show.size - f.hits;
-    out.push(`${f.path} (${plural(f.hits, 'match', 'matches')}${k > f.hits ? `, ${shown} of ${plural(k - f.hits, 'context line')} shown` : ''})`);
+    const label = f.single ? 'Single-file search' : f.path;
+    out.push(`${label} (${plural(f.hits, 'match', 'matches')}${k > f.hits ? `, ${shown} of ${plural(k - f.hits, 'context line')} shown` : ''})`);
     f.items.forEach((it, i) => f.show.has(i) && out.push(`  ${it.n}${it.sep} ${it.text}`));
   }
-  const what = `search output grouped by file: all ${plural(hits, 'matching line')} kept, ${ctx - back} of ${plural(ctx, 'context line')} left out`;
+  const what = `${list.length === 1 && list[0].single ? 'single-file search output' : 'search output grouped by file'}: all ${plural(hits, 'matching line')} kept, ${ctx - back} of ${plural(ctx, 'context line')} left out`;
   return { kind: 'search', lossy: true, what, body: out.join('\n') };
+}
+
+function parseSingleFileSearch(real) {
+  let hits = 0;
+  let ctx = 0;
+  let prev = 0;
+  let pairs = 0;
+  let inc = 0;
+  const items = [];
+  const at = [];
+  const loose = [];
+  for (const l of real) {
+    const m = G_SINGLE.exec(l);
+    if (!m || (m[2] === ':' && m[1].length <= 2 && TIME_AFTER_NUM.test(m[3]))) {
+      loose.push(l);
+      continue;
+    }
+    const num = Number(m[1]);
+    if (prev > 0) {
+      pairs++;
+      if (num > prev) inc++;
+    }
+    prev = num;
+    if (m[2] === ':') {
+      hits++;
+      at.push(items.length);
+    } else ctx++;
+    items.push({ n: m[1], sep: m[2], text: m[3] });
+  }
+  if (hits < 6 || hits + ctx < real.length * 0.8 || pairs < 5 || inc < pairs * 0.85) return null;
+  return { list: [{ path: '', single: true, items, at, show: new Set(), hits }], loose };
 }
 
 function crushSearch(text) {
@@ -696,35 +731,46 @@ function crushSearch(text) {
   };
   let numbered = 0;
   if (seen.size) for (const l of real) if (parse(l)) numbered++;
-  const withNum = numbered >= real.length * 0.7;
-  if (!withNum && plain < real.length * 0.85) return null;
-  const files = new Map();
-  const loose = [];
-  let cur = null;
-  for (const l of real) {
-    const p = withNum ? parse(l) : { m: G_PLAIN.exec(l), sep: ':' };
-    if (!p?.m) {
-      loose.push(l);
-      continue;
+  let withNum = numbered >= real.length * 0.7;
+  let list;
+  let loose = [];
+  let singleFile = false;
+  if (withNum || plain >= real.length * 0.85) {
+    const files = new Map();
+    let cur = null;
+    for (const l of real) {
+      const p = withNum ? parse(l) : { m: G_PLAIN.exec(l), sep: ':' };
+      if (!p?.m) {
+        loose.push(l);
+        continue;
+      }
+      const { m, sep } = p;
+      cur = m[1];
+      let f = files.get(cur);
+      if (!f) files.set(cur, (f = { path: cur, items: [], at: [], show: new Set(), hits: 0 }));
+      if (sep === ':') {
+        f.hits++;
+        f.at.push(f.items.length);
+      }
+      f.items.push(withNum ? { n: m[2], sep, text: m[3] } : { n: '', sep, text: m[2] });
     }
-    const { m, sep } = p;
-    cur = m[1];
-    let f = files.get(cur);
-    if (!f) files.set(cur, (f = { path: cur, items: [], at: [], show: new Set(), hits: 0 }));
-    if (sep === ':') {
-      f.hits++;
-      f.at.push(f.items.length);
-    }
-    f.items.push(withNum ? { n: m[2], sep, text: m[3] } : { n: '', sep, text: m[2] });
+    if (!withNum && files.size > real.length * 0.5) return null;
+    list = [...files.values()];
+  } else {
+    const single = parseSingleFileSearch(real);
+    if (!single) return null;
+    list = single.list;
+    loose = single.loose;
+    withNum = true;
+    singleFile = true;
   }
-  if (!withNum && files.size > real.length * 0.5) return null;
 
-  const list = [...files.values()];
-  if (tiny) return withNum && !loose.length ? trimContext(text, list) : null;
   const total = real.length - loose.length;
   const hitsAll = list.reduce((n, f) => n + f.hits, 0);
   const around = total - hitsAll;
-  const budget = Math.min(SEARCH_MAX, budgetFor(text.length), Math.max(SEARCH_MIN, Math.round(text.length * 0.04)));
+  const budget = tiny
+    ? Math.min(1100, Math.max(400, Math.round(text.length * 0.42) - NOTE_ROOM))
+    : Math.min(SEARCH_MAX, budgetFor(text.length), Math.max(SEARCH_MIN, Math.round(text.length * 0.04)));
   const render = (cut) => {
     for (const f of list) f.show.clear();
     let shown = 0;
@@ -745,16 +791,17 @@ function crushSearch(text) {
       let headers = 0;
       listed = 0;
       for (const f of list) {
-        const h = f.path.length + (f.hits < f.items.length ? 34 : 14);
+        const label = f.single ? 'Single-file search' : f.path;
+        const h = label.length + (f.hits < f.items.length ? 34 : 14);
         if (listed >= 15 && headers + h > budget * 0.7) break;
         headers += h;
         listed++;
       }
       const multi = list.slice(0, listed).filter((f) => f.hits > 1).length;
       const per = withNum && multi ? Math.floor((Math.max(NUM_ROOM, budget * 0.25) / multi - 18) / 5) : 0;
-      nums = per >= 3 ? Math.min(10, per) : 0;
+      nums = per >= 3 ? Math.min(singleFile ? 20 : 10, per) : 0;
       const hints = nums ? multi * (18 + 5 * nums) : 0;
-      let room = Math.max(600, budget - headers - hints);
+      let room = Math.max(tiny ? 300 : 600, budget - headers - hints);
       const flat = [];
       list.slice(0, listed).forEach((f) => f.at.forEach((i) => flat.push([f, i])));
 
@@ -765,11 +812,21 @@ function crushSearch(text) {
         for (const [f, i] of flat) take(f, i);
       } else {
         for (const x of rareErrors(flat.map(([f, i]) => f.items[i].text)).slice(0, 10)) take(...flat[x]);
-        for (let round = 0; round < PER_FILE && used < room; round++) {
+        const rounds = singleFile ? Math.min(16, list[0].at.length) : PER_FILE;
+        for (let round = 0; round < rounds && used < room; round++) {
           for (const f of list.slice(0, listed)) {
             if (used >= room) break;
             const k = f.at.length;
-            const pick = [0, k - 1, 1, 2, 3].filter((x, i, arr) => x >= 0 && x < k && arr.indexOf(x) === i)[round];
+            let pick;
+            if (singleFile) {
+              const order = [0, k - 1];
+              const step = Math.max(1, Math.floor(k / Math.min(14, k)));
+              for (let idx = step; idx < k - 1; idx += step) order.push(idx);
+              for (let idx = 1; idx < k - 1 && order.length < rounds; idx++) if (!order.includes(idx)) order.push(idx);
+              pick = order[round];
+            } else {
+              pick = [0, k - 1, 1, 2, 3].filter((x, i, arr) => x >= 0 && x < k && arr.indexOf(x) === i)[round];
+            }
             if (pick !== undefined) take(f, f.at[pick]);
           }
         }
@@ -794,13 +851,14 @@ function crushSearch(text) {
     };
     list.slice(0, listed).forEach((f) => {
       const k = f.items.length;
-      if (k === 1 && f.show.size === 1) {
+      if (!f.single && k === 1 && f.show.size === 1) {
         const it = f.items[0];
         out.push(`${f.path}:${withNum ? `${it.n}:` : ''}${show(it.text)}`);
         return;
       }
       const hidden = f.items.filter((it, i) => it.sep === ':' && !f.show.has(i));
-      let head = `${f.path} (${plural(f.hits, 'match', 'matches')}${f.hits < k ? ` + ${k - f.hits} context lines` : ''}`;
+      const label = f.single ? 'Single-file search' : f.path;
+      let head = `${label} (${plural(f.hits, 'match', 'matches')}${f.hits < k ? ` + ${k - f.hits} context lines` : ''}`;
       if (hidden.length && nums) head += `${f.show.size ? '; others' : ''} at line${hidden.length > 1 ? 's' : ''} ${hidden.slice(0, nums).map((it) => it.n).join(', ')}${hidden.length > nums ? ', …' : ''}`;
       out.push(`${head})`);
       f.items.forEach((it, i) => f.show.has(i) && out.push(`  ${it.n}${withNum ? `${it.sep} ` : ''}${show(it.text)}`));
@@ -812,13 +870,42 @@ function crushSearch(text) {
     out.push(...loose);
     return { out, shown, shownHits, listed, clipped };
   };
+  if (tiny) {
+    if (withNum && !loose.length) {
+      const trimmed = trimContext(text, list);
+      if (trimmed) return trimmed;
+    }
+    // Lossless file grouping for medium-sized multi-file grep outputs with repeated long paths
+    if (!singleFile) {
+      const lossless = render(false);
+      if (!lossless.clipped && lossless.shown === total) {
+        const body = lossless.out.join('\n');
+        if (text.length - body.length >= 960 && body.length + NOTE_ROOM <= text.length * 0.75) {
+          const what = `search output grouped by file (${plural(hitsAll, 'matching line')}${around ? ` + ${plural(around, 'context line')}` : ''} in ${plural(list.length, 'file')}), nothing left out`;
+          return { kind: 'search', lossy: false, what, body };
+        }
+      }
+    }
+    // High-density medium grep (1.6-3 KB, >= 18 matches): allow sampled view if it halves the output
+    if (text.length >= 1600 && hitsAll >= 18) {
+      const sampled = render(true);
+      const body = sampled.out.join('\n');
+      if (sampled.shown < total && body.length + NOTE_ROOM <= text.length * 0.5) {
+        const what = `${singleFile ? 'single-file search output' : 'search output grouped by file'}, ${sampled.shownHits} of ${hitsAll} matching lines${around ? ` and ${sampled.shown - sampled.shownHits} of ${plural(around, 'context line')}` : ''} shown`;
+        return { kind: 'search', lossy: true, what, body };
+      }
+    }
+    return null;
+  }
   let r = render(false);
-  if (r.out.join('\n').length - budget >= CUT_GAIN) r = render(true);
+  const fullLen = r.out.join('\n').length;
+  if (fullLen - budget >= CUT_GAIN || (fullLen > text.length * 0.72 && text.length - budget >= 1600)) r = render(true);
   const { out, shown, shownHits, clipped } = r;
+  const label = singleFile ? 'single-file search output' : 'search output grouped by file';
   const what =
     shown < total
-      ? `search output grouped by file, ${shownHits} of ${hitsAll} matching lines${around ? ` and ${shown - shownHits} of ${plural(around, 'context line')}` : ''} shown`
-      : `search output grouped by file (${plural(hitsAll, 'matching line')}${around ? ` + ${plural(around, 'context line')}` : ''} in ${plural(files.size, 'file')}), nothing left out${clipped ? ' except the tails of very long lines' : ''}`;
+      ? `${label}, ${shownHits} of ${hitsAll} matching lines${around ? ` and ${shown - shownHits} of ${plural(around, 'context line')}` : ''} shown`
+      : `${label} (${plural(hitsAll, 'matching line')}${around ? ` + ${plural(around, 'context line')}` : ''}${singleFile ? '' : ` in ${plural(list.length, 'file')}`}), nothing left out${clipped ? ' except the tails of very long lines' : ''}`;
   return { kind: 'search', lossy: shown < total || clipped, what, body: out.join('\n') };
 }
 
@@ -832,10 +919,30 @@ const DIFF_TIGHT = 8000;
 function crushDiff(text) {
   const lines = text.split('\n');
   let hunks = 0;
-  for (const l of lines) if (HUNK.test(l)) hunks++;
-  if (hunks < 2 || !lines.some((l) => l.startsWith('+++ ') || l.startsWith('diff --git '))) return null;
+  let hasBulk = false;
+  let hasMinus = false;
+  let hasPlus = false;
+  let hasGit = false;
+  for (const l of lines) {
+    if (HUNK.test(l)) hunks++;
+    else if (l.startsWith('diff --git ')) {
+      hasGit = true;
+      if (BULK.test(l.slice(l.lastIndexOf(' b/') + 3))) hasBulk = true;
+    } else if (l.startsWith('--- ')) hasMinus = true;
+    else if (l.startsWith('+++ ')) {
+      hasPlus = true;
+      if (BULK.test(l.slice(4).replace(/^b\//, ''))) hasBulk = true;
+    }
+  }
+  const hasHeader = hasGit || (hasMinus && hasPlus);
+  if (!hasHeader || hunks < 1) return null;
+  if (hunks === 1 && !hasBulk && text.length < 1500) return null;
   const first = diffBody(lines, 1);
-  return first.body.length > DIFF_TIGHT ? diffBody(lines, 0) : first;
+  if (first.body.length > DIFF_TIGHT || first.body.length > text.length * 0.65) {
+    const tight = diffBody(lines, 0);
+    if (tight.body.length < first.body.length) return tight;
+  }
+  return first;
 }
 
 function diffBody(lines, ctx) {
@@ -915,7 +1022,7 @@ function diffBody(lines, ctx) {
   }
   closeFile();
   const what = `diff with unchanged context ${ctx ? 'trimmed to 1 line' : 'lines dropped (large diff; the "@@" lines still give the position)'}${sameHdr ? ', the "---" / "+++" lines that only repeat the path of the "diff --git" line dropped' : ''}${skipped ? `, ${plural(skipped, 'hunk')} summarized (${bulky ? 'lock/generated files, and ' : ''}hunks beyond the first ${HUNKS_PER_FILE} of a file)` : ''}; every other added/removed line kept`;
-  return { kind: 'diff', lossy: true, what, body: out.join('\n') };
+  return { kind: 'diff', lossy: true, allChangesKept: skipped === 0, what, body: out.join('\n') };
 }
 
 function dropBlocks(s, tag) {
@@ -2361,17 +2468,59 @@ const VIEWERS = new Set(['cat', 'head', 'tail', 'sed', 'less', 'more', 'nl', 'ba
 const WRAPPERS = new Set(['sudo', 'time', 'command', 'exec', 'nohup', 'env', 'nice', 'timeout', 'stdbuf', 'builtin', '!']);
 const VIEWER_TOOL = /read_(?:text_|media_|multiple_)?files?|read_(?:doc|document|note|resource)|get_file_contents?|get_page_text|view_file|open_file|cat_file|download/i;
 
+function stripHeredocs(cmd) {
+  if (!cmd.includes('<<')) return cmd;
+  const lines = cmd.split('\n');
+  const out = [];
+  const pending = [];
+  for (const line of lines) {
+    if (pending.length) {
+      const cur = pending[0];
+      const check = cur.stripTabs ? line.replace(/^\t+/, '') : line;
+      if (check === cur.delim) pending.shift();
+      continue;
+    }
+    out.push(line);
+    const re = /(?<!<)<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))/g;
+    for (let m; (m = re.exec(line)); ) {
+      if (line[m.index + 2] === '<') continue;
+      const delim = m[2] ?? m[3] ?? m[4];
+      if (delim) pending.push({ delim, stripTabs: m[1] === '-' });
+    }
+  }
+  return out.join('\n');
+}
+
+function isInPlaceSed(words, startIdx) {
+  for (let j = startIdx + 1; j < words.length; j++) {
+    const w = words[j];
+    if (w === '--' || !w.startsWith('-')) break;
+    if (w === '-e' || w === '-f') {
+      j++;
+      continue;
+    }
+    if (w === '--in-place' || w.startsWith('--in-place=') || /^-(?:[Enrsu]*i)/.test(w)) return true;
+  }
+  return false;
+}
+
 export function isViewer(command, tool = '') {
   if (tool && tool !== 'Bash') return VIEWER_TOOL.test(tool);
-  const cmd = String(command || '');
+  const cmd = stripHeredocs(String(command || ''));
   if (/\bxargs\b[^|;&\n]*\b(?:cat|head|tail|sed|bat|nl)\b|-exec\s+(?:cat|head|tail|sed|bat|nl)\b|\bgit\s+(?:show\s+\S*:\S|cat-file)/.test(cmd)) return true;
   for (const part of cmd.split(/&&|\|\||;|\n|\bdo\b|\bthen\b|\belse\b|[({]|\$\(|`/)) {
-    const words = part.split('|')[0].trim().split(/\s+/).filter(Boolean);
+    const stage0 = part.split('|')[0];
+    const words = stage0.trim().split(/\s+/).filter(Boolean);
     let i = 0;
 
     while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || WRAPPERS.has(words[i]) || (i > 0 && (words[i].startsWith('-') || /^\d+(?:\.\d+)?[smhd]?$/.test(words[i]))))) i++;
     const head = (words[i] || '').replace(/^.*\//, '');
-    if (VIEWERS.has(head)) return true;
+    if (!VIEWERS.has(head)) continue;
+    // `cat > file` / `cat >> file` writes to disk instead of displaying file contents
+    if (head === 'cat' && /(?:^|\s)1?>>?\s*[^\s&]/.test(stage0)) continue;
+    // `sed -i` / `sed --in-place` mutates files in place instead of printing them
+    if (head === 'sed' && isInPlaceSed(words, i)) continue;
+    return true;
   }
   return false;
 }
@@ -2385,7 +2534,7 @@ export function crush(text, { command = '', tool = '' } = {}) {
     const viewer = isViewer(command, tool);
     if (tiny) {
 
-      const t = (viewer ? null : crushJson(text) || crushJsonl(text) || crushSearch(text) || crushHtml(text) || crushRepeated(text)) || crushLines(text, { viewer });
+      const t = (viewer ? null : crushJson(text) || crushJsonl(text) || crushDiff(text) || crushSearch(text) || crushHtml(text) || crushRepeated(text)) || crushLines(text, { viewer });
       return t && t.body.length < text.length ? t : null;
     }
     let r = viewer ? null : crushJson(text) || crushJsonl(text) || crushDiff(text) || crushSearch(text) || crushHtml(text) || crushTable(text) || crushConfig(text);

@@ -71,7 +71,29 @@ function buildFixtures() {
   }
   const grepPayload = grepLines.join('\n');
 
-  // 6. Browser MCP Tab Context sequence (12 consecutive turns)
+  // 6. Single-file grep output (120 matches in one large module)
+  const singleGrepLines = [];
+  for (let i = 1; i <= 120; i++) {
+    const ln = i * 18;
+    if (i === 77) singleGrepLines.push(`${ln}:  throw new Error('Unhandled protocol frame timeout in router');`);
+    else singleGrepLines.push(`${ln}:  const token_${i} = normalizeToken(payload, opts); // callsite ${i}`);
+  }
+  const singleGrepPayload = singleGrepLines.join('\n');
+
+  // 7. Medium unified git diff (6 files with surrounding unchanged context)
+  const diffPayload = Array.from({ length: 6 }, (_, i) => [
+    `diff --git a/src/handlers/handler_${i}.mjs b/src/handlers/handler_${i}.mjs`,
+    `index 1111111..2222222 100644`,
+    `--- a/src/handlers/handler_${i}.mjs`,
+    `+++ b/src/handlers/handler_${i}.mjs`,
+    `@@ -30,12 +30,12 @@ export function processRequest_${i}(req, ctx) {`,
+    ...Array.from({ length: 5 }, (_, k) => `   const before_${i}_${k} = loadContextField(ctx, 'field_${k}', defaults);`),
+    `-  return legacyDispatch_${i}(req, ctx);`,
+    `+  return shieldedDispatch_${i}(req, ctx);`,
+    ...Array.from({ length: 5 }, (_, k) => `   const after_${i}_${k} = recordTelemetryMetric(ctx, 'metric_${k}', req.id);`),
+  ].join('\n')).join('\n');
+
+  // 8. Browser MCP Tab Context sequence (12 consecutive turns)
   const tabBlocks = [];
   for (let turn = 0; turn < 12; turn++) {
     const tabs = [];
@@ -82,7 +104,7 @@ function buildFixtures() {
     tabBlocks.push(`Tab Context:\n- Executed on tabId: 3\n- Available tabs:\n${tabs.join('\n')}`);
   }
 
-  return { ciLog, jsonPayload, csvPayload, htmlPayload, grepPayload, tabBlocks };
+  return { ciLog, jsonPayload, csvPayload, htmlPayload, grepPayload, singleGrepPayload, diffPayload, tabBlocks };
 }
 
 const spillDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quota-shield-bench-'));
@@ -107,6 +129,8 @@ try {
     { name: 'CSV metrics (300 rows + anomaly)', tool: 'Bash', command: 'curl -s metrics.csv', text: fx.csvPayload, mustContain: 'ERROR' },
     { name: 'HTML docs page (~42 KB)', tool: 'mcp__fetch__get', command: '', text: fx.htmlPayload, mustContain: 'Agent Client Protocol Reference' },
     { name: 'Grep output (350 hits / 14 files)', tool: 'Bash', command: 'rg normalizeToken src', text: fx.grepPayload, mustContain: 'mod_00.mjs' },
+    { name: 'Single-file grep (120 hits)', tool: 'Bash', command: 'rg -n normalizeToken src/router.mjs', text: fx.singleGrepPayload, mustContain: 'Unhandled protocol frame timeout' },
+    { name: 'Unified git diff (6 files + context)', tool: 'Bash', command: 'git diff', text: fx.diffPayload, mustContain: 'shieldedDispatch_0' },
   ];
 
   for (const c of cases) {

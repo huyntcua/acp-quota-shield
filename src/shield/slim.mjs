@@ -47,8 +47,9 @@ export const REFRESH_EVERY = 30;
 export const TOKENS_PER_CHAR = { tabs: 0.6, other: 0.51 };
 export const KINDS = ['tabs', 'reminders', 'json', 'repeats', 'crush'];
 
-const CRUSH_GAIN = { lossy: 2400, small: 1500, tiny: 500, lossless: 800 };
+const CRUSH_GAIN = { lossy: 2400, small: 1500, tiny: 500, lossless: 800, diffContextOnly: 900 };
 const CRUSH_RATIO = 0.75;
+const DIFF_CTX_RATIO = 0.72;
 const SMALL_RATIO = 0.5;
 const OUT_KEEP_MS = 14 * 86_400_000;
 const OUT_KEEP_FILES = 500;
@@ -682,7 +683,14 @@ export class Slimmer {
     const out = r.body ? `${note}\n${r.body}` : note;
     const gain = cur.length - out.length;
     const half = out.length <= cur.length * SMALL_RATIO;
-    const worth = !r.lossy ? gain >= CRUSH_GAIN.lossless : orig.length < CRUSH_MIN ? gain >= CRUSH_GAIN.tiny && half : gain >= CRUSH_GAIN.lossy || (gain >= CRUSH_GAIN.small && half);
+    const diffCtxOnly = r.kind === 'diff' && r.allChangesKept;
+    const worth = !r.lossy
+      ? gain >= CRUSH_GAIN.lossless
+      : diffCtxOnly && gain >= CRUSH_GAIN.diffContextOnly && out.length <= cur.length * DIFF_CTX_RATIO
+        ? true
+        : orig.length < CRUSH_MIN
+          ? gain >= CRUSH_GAIN.tiny && half
+          : gain >= CRUSH_GAIN.lossy || (gain >= CRUSH_GAIN.small && half);
     if (out.length > cur.length * CRUSH_RATIO || !worth) return null;
     try {
       this.outDir(botId);
