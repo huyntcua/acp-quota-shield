@@ -4,6 +4,14 @@ All notable changes to `acp-quota-shield` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-17
+
+### Added
+- **Goose & Zed ACP Adapter Profiles (`src/bridge/acp.mjs`, `src/bridge/clis.mjs`, `src/bridge/handoff.mjs`, #14 — Closes #3)**:
+  - Added tested ACP adapter profiles for **Goose** (`goose acp`), **Zed Claude Code ACP** (`claude-code-acp` / `claude-agent-acp`), and **Zed Codex ACP** (`codex-acp`), including CLI discovery, model prefix normalization, handoff labels, and fake-protocol E2E tests.
+- **Cache-Friendly Mid-Session Checkpointing & Rolling Observation Masking (`src/bridge/checkpoint.mjs`, `src/bridge/router.mjs`, #15)**:
+  - Added `createCheckpointTracker()` and `compactCheckpoint()` (also exposed on `createBridge()` and subpath export `./checkpoint`) to bound long bridge sessions without per-turn KV-cache invalidation or LLM summarization turns — preserving 100% of error tool calls, the latest `keep` tool outputs, and touched-file path indexes across `codex`, `claude`, and `text` formats.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added

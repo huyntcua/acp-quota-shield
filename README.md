@@ -70,7 +70,7 @@ Measured locally with `npm run bench:check` (Node.js 22+, **0 LLM calls**, enfor
 | Browser Tab Context (12 turns) | 9,627 | 2,510 | 2,836 | **70.5%** | 2.0 ms |
 | **Total (8 workloads)** | **242,487** | **197,409 (-18.6%)** | **14,885** | **93.9% (~116,077 tokens)** | **66.9 ms** |
 
-### Safety & Fidelity Guarantees (Enforced by 41 Offline Tests)
+### Safety & Fidelity Guarantees (Enforced by 44 Offline Tests)
 - **Viewer commands stay exact**: `cat`, `sed -n`, `head`, `tail`, `nl`, and `Read`/`Edit`/`Write` tools are never modified so agents always edit exact source code. Heredoc writes (`cat > file <<EOF`) and in-place edits (`sed -i`) do not block compression of downstream `rg`/`git diff` output.
 - **Spill before emit**: strong compression always writes the full lossless output to disk first (mode `0600`, lines wrapped at 2,000 chars for safe slicing); if writing fails, original output is returned unmodified.
 - **Zero-loss diff changes**: context-trimmed diffs retain **100% of `+`/`-` change lines** and `@@` hunk headers alongside the exact spill path.
@@ -91,7 +91,7 @@ Below is a direct architectural and metric comparison against **[Headroom](https
 | **Local compression latency** | **~0.9–37 ms** per workload (**66.9 ms** total for 242 KB across 8 workloads) | **0.2–2 ms** micro-benchmarks (JSON SDK); **15–50 ms** median full proxy pipeline overhead *(published)* | Multi-second LLM summarization round-trip |
 | **Structured / log savings** | **90.0–99.3%** measured on CI logs, JSON arrays, CSV tables, HTML docs (**93.9%** combined) | **45–95%** on JSON arrays/logs; **20–40%** typical coding tasks *(published)* | Variable (lossy summary) |
 | **`grep` & `git diff` handling** | **81.8–92.9%** on single & multi-file `grep`; **59.2%** on context-heavy diffs keeping 100% `+`/`-` lines | Docs note source code & grep outputs are frequently passed through unchanged | Summarized away when compacted |
-| **Built-in `Read` & mid-session history pruning** | Skips file viewers by design; prunes older tool outputs via observation masking on **cross-core handoff** (`replay.mjs`) | **Broader mid-session coverage**: proxy sees all messages (including `Read`) and trims old turns via rolling window | Compacts full history once window fills |
+| **Built-in `Read` & mid-session history pruning** | Skips file viewers by design; supports **cache-friendly checkpoint observation masking** mid-session (`checkpoint.mjs`) and on cross-core handoff (`replay.mjs`) with 0 LLM tokens | **Broader proxy coverage**: sees all HTTP messages (including `Read`) and trims old turns via rolling window | Compacts full history once window fills |
 | **Lossless recall** | `0600` spill file + `realpath`-guarded `shield_read` (slice & grep); 100% lossless tier for JSON/tabs/runs | CCR (Compress-Cache-Retrieve) local store with on-demand retrieval markers | Not reversible |
 | **Multi-core ACP / Codex bridge & handoff** | **Built-in** (`codex app-server` profiles 1–5, ACP HTTP/stdio MCP bridge, cross-core handoff without LLM calls) | Not included | Not included |
 
@@ -288,8 +288,9 @@ See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 - [x] One-command `init` hook installer, offline `doctor` diagnostics, and `stats --pretty` terminal table (`#10`, `v1.1.0`)
 - [x] Constant-memory streaming compressor for very large (`> 4–16+ MiB`) build logs (`#11`)
 - [x] SQL pipe/dashed table compression and JVM/Spring/Tomcat/Android stack frame folding (`#12`)
-- [ ] Publish to npm under `acp-quota-shield`
-- [ ] Additional tested ACP adapter profiles (Goose, Zed ACP agents)
+- [x] Tested ACP adapter profiles for Goose (`goose acp`) and Zed ACP agents (`claude-code-acp`, `codex-acp`) (`#14`, `v1.2.0`)
+- [x] Cache-friendly mid-session checkpoint & rolling observation masking at the bridge layer (`#15`, `v1.2.0`)
+- [ ] Publish to npm under `acp-quota-shield` (`#2`)
 
 ---
 
