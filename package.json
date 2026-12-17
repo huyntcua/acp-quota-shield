@@ -1,6 +1,6 @@
 {
   "name": "acp-quota-shield",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Zero-dependency multi-core ACP & Codex app-server bridge with Quota Shield — deterministic, cache-preserving tool-output compression, lossless spill-to-disk recall, and cross-core session handoff.",
   "type": "module",
   "license": "MIT",
@@ -37,6 +37,9 @@
     "./shield": "./src/shield/slim.mjs",
     "./crush": "./src/shield/crush.mjs",
     "./recall": "./src/shield/recall.mjs",
+    "./stream": "./src/shield/stream.mjs",
+    "./pre-hook": "./src/shield/pre-hook.mjs",
+    "./setup": "./src/shield/setup.mjs",
     "./mcp-server": "./src/shield/mcp-server.mjs",
     "./codex": "./src/bridge/codex.mjs",
     "./acp": "./src/bridge/acp.mjs",
