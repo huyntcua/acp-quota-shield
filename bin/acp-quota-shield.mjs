@@ -184,15 +184,17 @@ async function cmdRun(argv) {
 
   const outStdout = res ? res.output.stdout : stdout;
   const outStderr = res ? res.output.stderr : stderr;
-  if (outStdout) process.stdout.write(outStdout);
-  if (outStderr) process.stderr.write(outStderr);
+  const writeStream = (stream, chunk) =>
+    chunk ? new Promise((resolve) => stream.write(chunk, () => resolve())) : Promise.resolve();
+  await writeStream(process.stdout, outStdout);
+  await writeStream(process.stderr, outStderr);
   if (flags.stats) {
     const before = stdout.length + stderr.length;
     const saved = res ? res.saved : 0;
     const pct = before ? ((saved / before) * 100).toFixed(1) : '0.0';
-    process.stderr.write(`[quota-shield] ${before} -> ${before - saved} chars (saved ${saved}, ${pct}%)\n`);
+    await writeStream(process.stderr, `[quota-shield] ${before} -> ${before - saved} chars (saved ${saved}, ${pct}%)\n`);
   }
-  process.exit(code);
+  process.exitCode = code;
 }
 
 async function cmdPreHook(argv) {
