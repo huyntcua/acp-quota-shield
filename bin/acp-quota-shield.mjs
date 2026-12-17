@@ -308,7 +308,7 @@ async function cmdHook(argv) {
   const isMcp = String(payload.tool_name || '').startsWith('mcp__');
   const reply = isMcp
     ? { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedMCPToolOutput: res.output } }
-    : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedOutput: res.output }, saved: res.saved, before: res.before, by: res.by };
+    : { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: res.output }, saved: res.saved, before: res.before, by: res.by };
   process.stdout.write(JSON.stringify(reply) + '\n');
 }
 
