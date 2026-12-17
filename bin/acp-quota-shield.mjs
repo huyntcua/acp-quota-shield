@@ -9,7 +9,7 @@ import { Slimmer } from '../src/shield/slim.mjs';
 import { StreamCompressor, STREAM_THRESHOLD } from '../src/shield/stream.mjs';
 import { serveShieldMcpStdio } from '../src/shield/mcp-server.mjs';
 import { handlePreToolUse } from '../src/shield/pre-hook.mjs';
-import { formatDoctorReport, installHooks, runDoctor, uninstallHooks } from '../src/shield/setup.mjs';
+import { formatDoctorReport, formatStatsReport, installHooks, runDoctor, uninstallHooks } from '../src/shield/setup.mjs';
 import { detectInstalledClis } from '../src/bridge/clis.mjs';
 import { handoffNote, handoffText, missedBy } from '../src/bridge/handoff.mjs';
 import { claudeLines, codexItems, replayItems } from '../src/bridge/replay.mjs';
@@ -51,8 +51,8 @@ Usage:
   acp-quota-shield handoff --from <core> --to <core> --in <transcript.jsonl> [--format text|codex|claude] [--mask]
       Convert a portable JSONL transcript into a cross-core handoff payload or native replay format.
 
-  acp-quota-shield stats --file <stats.json> [--range 24h|7d|30d|all]
-      Display cumulative Quota Shield savings from a stats JSON file.
+  acp-quota-shield stats --file <stats.json> [--range 24h|7d|30d|all] [--pretty]
+      Display cumulative Quota Shield savings from a stats JSON file (JSON or terminal table).
 `;
 
 function parseFlags(argv) {
@@ -428,12 +428,17 @@ async function cmdHandoff(argv) {
 function cmdStats(argv) {
   const { flags } = parseFlags(argv);
   if (typeof flags.file !== 'string' || !flags.file) {
-    process.stderr.write('Usage: acp-quota-shield stats --file <stats.json> [--range 24h|7d|30d|all]\n');
+    process.stderr.write('Usage: acp-quota-shield stats --file <stats.json> [--range 24h|7d|30d|all] [--pretty]\n');
     process.exit(2);
   }
   const slimmer = new Slimmer({ file: flags.file });
   const range = typeof flags.range === 'string' ? flags.range : 'all';
-  process.stdout.write(JSON.stringify(slimmer.report(range), null, 2) + '\n');
+  const report = slimmer.report(range);
+  if (flags.pretty) {
+    process.stdout.write(formatStatsReport(report, { range }));
+  } else {
+    process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  }
 }
 
 function cmdInit(argv) {

@@ -145,3 +145,30 @@ test('CLI init & doctor: end-to-end JSON + text diagnostics report healthy state
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('CLI stats --pretty: renders readable savings summary and per-agent table', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'shield-stats-pretty-'));
+  const statsFile = path.join(root, 'stats.json');
+  try {
+    const today = new Date().toLocaleDateString('sv-SE');
+    fs.writeFileSync(
+      statsFile,
+      JSON.stringify({
+        v: 1,
+        days: {
+          [today]: {
+            'bot-web': { n: 20, hit: 6, before: 40000, tabsBefore: 0, tabs: 0, reminders: 0, json: 4000, repeats: 2000, crush: 24000 },
+            'bot-api': { n: 10, hit: 2, before: 12000, tabsBefore: 0, tabs: 0, reminders: 0, json: 0, repeats: 1000, crush: 5000 },
+          },
+        },
+      }),
+    );
+    const out = execFileSync(process.execPath, [CLI, 'stats', '--file', statsFile, '--range', 'all', '--pretty'], { encoding: 'utf8' });
+    assert.match(out, /Quota Shield Savings \(all\)/);
+    assert.match(out, /30 \(8 compressed, 26\.7% hit rate\)/);
+    assert.match(out, /bot-web/);
+    assert.match(out, /bot-api/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

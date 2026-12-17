@@ -70,7 +70,7 @@ Measured locally with `npm run bench:check` (Node.js 22+, **0 LLM calls**, enfor
 | Browser Tab Context (12 turns) | 9,627 | 2,510 | 2,836 | **70.5%** | 2.0 ms |
 | **Total (8 workloads)** | **242,487** | **197,409 (-18.6%)** | **14,885** | **93.9% (~116,077 tokens)** | **66.9 ms** |
 
-### Safety & Fidelity Guarantees (Enforced by 32 Offline Tests)
+### Safety & Fidelity Guarantees (Enforced by 41 Offline Tests)
 - **Viewer commands stay exact**: `cat`, `sed -n`, `head`, `tail`, `nl`, and `Read`/`Edit`/`Write` tools are never modified so agents always edit exact source code. Heredoc writes (`cat > file <<EOF`) and in-place edits (`sed -i`) do not block compression of downstream `rg`/`git diff` output.
 - **Spill before emit**: strong compression always writes the full lossless output to disk first (mode `0600`, lines wrapped at 2,000 chars for safe slicing); if writing fails, original output is returned unmodified.
 - **Zero-loss diff changes**: context-trimmed diffs retain **100% of `+`/`-` change lines** and `@@` hunk headers alongside the exact spill path.
@@ -111,6 +111,16 @@ git clone https://github.com/huyntcua/acp-quota-shield.git
 cd acp-quota-shield
 npm test
 npm run bench:check
+
+# One-command hook setup for Claude Code, OpenAI Codex, and Antigravity (`agy`)
+node bin/acp-quota-shield.mjs init --client all --dry-run
+node bin/acp-quota-shield.mjs init --client all
+
+# Run offline health diagnostics (Node version, 0600 spill permissions, safety self-test, hooks)
+node bin/acp-quota-shield.mjs doctor
+
+# View cumulative savings as a terminal table
+node bin/acp-quota-shield.mjs stats --file /path/to/stats.json --pretty
 ```
 
 ### 1. Automatic `PreToolUse` Compression Hook (Antigravity `agy` & OpenAI Codex)
@@ -275,8 +285,10 @@ See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 - [x] Native `CSV` vs `grep` disambiguation when column 1 contains ISO-8601 timestamps (`v1.0.1`)
 - [x] Single-file `grep`, context-heavy & single-hunk `git diff` trimming, and heredoc/`sed -i` `isViewer` precision (`#7`)
 - [x] Automatic `PreToolUse` command-rewriting hook (`pre-hook`) for Antigravity (`agy`) and OpenAI Codex CLI (`#8`)
+- [x] One-command `init` hook installer, offline `doctor` diagnostics, and `stats --pretty` terminal table (`#10`, `v1.1.0`)
+- [x] Constant-memory streaming compressor for very large (`> 4–16+ MiB`) build logs (`#11`)
+- [x] SQL pipe/dashed table compression and JVM/Spring/Tomcat/Android stack frame folding (`#12`)
 - [ ] Publish to npm under `acp-quota-shield`
-- [ ] Streaming chunk compressor for very large (>16 MiB) build logs
 - [ ] Additional tested ACP adapter profiles (Goose, Zed ACP agents)
 
 ---

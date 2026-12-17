@@ -51,6 +51,7 @@ export {
   inspectHooks,
   runDoctor,
   formatDoctorReport,
+  formatStatsReport,
 } from './shield/setup.mjs';
 
 export { toToolJsonSchema, validateToolArgs } from './bridge/schema.mjs';
