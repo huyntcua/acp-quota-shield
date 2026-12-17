@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240" viewBox="0 0 480 240" role="img" aria-labelledby="title description">
+  <title id="title">Quota Shield output flow</title>
+  <desc id="description">Tool output passes through Quota Shield to the caller. Quota Shield can spill original output to a file that shield_read can retrieve.</desc>
+  <rect x="1" y="1" width="478" height="238" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+  <g fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M128 61v34m-5-6 5 6 5-6"/>
+    <path d="M128 145v34m-5-6 5 6 5-6"/>
+    <path d="M220 121h40m-6-5 6 5-6 5" stroke-dasharray="4 4"/>
+    <path d="M359 145v34m-5-6 5 6 5-6"/>
+  </g>
+
+  <g stroke-width="1.5">
+    <rect x="36" y="19" width="184" height="42" rx="9" fill="#fff" stroke="#94a3b8"/>
+    <rect x="36" y="97" width="184" height="48" rx="9" fill="#dbeafe" stroke="#3b82f6"/>
+    <rect x="36" y="181" width="184" height="40" rx="9" fill="#fff" stroke="#94a3b8"/>
+    <rect x="268" y="97" width="183" height="48" rx="9" fill="#fef3c7" stroke="#a16207"/>
+    <rect x="268" y="181" width="183" height="40" rx="9" fill="#fff" stroke="#94a3b8"/>
+  </g>
+
+  <g font-family="system-ui, sans-serif" font-size="18" font-weight="600" text-anchor="middle" fill="#0f172a">
+    <text x="128" y="46">Tool output</text>
+    <text x="128" y="127">Quota Shield</text>
+    <text x="128" y="207">Return to caller</text>
+    <text x="359" y="117">Spill file</text>
+    <text x="359" y="135" font-size="14" font-weight="400">Original output</text>
+    <text x="359" y="207" font-family="ui-monospace, monospace">shield_read</text>
+  </g>
+</svg>
