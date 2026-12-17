@@ -45,6 +45,27 @@ export const ACP_CORES = {
     loginArgs: [],
     prefix: 'gemini:',
   },
+  goose: {
+    label: 'Goose',
+    bins: ['goose'],
+    args: ['acp'],
+    loginArgs: ['configure'],
+    prefix: 'goose:',
+  },
+  'claude-acp': {
+    label: 'Zed Claude Code ACP',
+    bins: ['claude-code-acp', 'claude-agent-acp'],
+    args: [],
+    loginArgs: [],
+    prefix: 'claude-acp:',
+  },
+  'codex-acp': {
+    label: 'Zed Codex ACP',
+    bins: ['codex-acp'],
+    args: [],
+    loginArgs: [],
+    prefix: 'codex-acp:',
+  },
 };
 
 export const missingAcp = (core) => (ACP_CORES[core] ? missingCli(core) : `ACP runtime binary for "${core}" was not found.`);
@@ -54,7 +75,7 @@ export function acpModelId(core, model) {
   const s = String(model || '');
   const prefix = ACP_CORES[core]?.prefix || '';
   if (prefix && s.startsWith(prefix)) return s.slice(prefix.length);
-  return s.replace(/^(?:copilot:|agy:|opencode:|gemini:|acp:)/, '');
+  return s.replace(/^(?:copilot:|agy:|opencode:|gemini:|goose:|claude-acp:|codex-acp:|acp:)/, '');
 }
 
 export function bridgeToolName(title, names = []) {

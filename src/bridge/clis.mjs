@@ -42,6 +42,24 @@ export const CLI_SPECS = {
     protocol: 'acp',
     docs: 'https://github.com/google-gemini/gemini-cli',
   },
+  goose: {
+    label: 'Goose CLI',
+    bins: ['goose'],
+    protocol: 'acp',
+    docs: 'https://block.github.io/goose',
+  },
+  'claude-acp': {
+    label: 'Zed Claude Code ACP',
+    bins: ['claude-code-acp', 'claude-agent-acp'],
+    protocol: 'acp',
+    docs: 'https://github.com/zed-industries/claude-code-acp',
+  },
+  'codex-acp': {
+    label: 'Zed Codex ACP',
+    bins: ['codex-acp'],
+    protocol: 'acp',
+    docs: 'https://github.com/zed-industries/codex-acp',
+  },
 };
 
 export function missingCli(core) {
