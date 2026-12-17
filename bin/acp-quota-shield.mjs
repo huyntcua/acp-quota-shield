@@ -7,6 +7,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { Slimmer } from '../src/shield/slim.mjs';
 import { serveShieldMcpStdio } from '../src/shield/mcp-server.mjs';
+import { handlePreToolUse } from '../src/shield/pre-hook.mjs';
 import { detectInstalledClis } from '../src/bridge/clis.mjs';
 import { handoffNote, handoffText, missedBy } from '../src/bridge/handoff.mjs';
 import { claudeLines, codexItems, replayItems } from '../src/bridge/replay.mjs';
@@ -21,11 +22,14 @@ Usage:
   acp-quota-shield slim [--strong] [--tool <name>] [--command <cmd>] [--spill-dir <dir>] [--stats]
       Compress tool output read from stdin and print the result to stdout.
 
-  acp-quota-shield run [--strong] [--spill-dir <dir>] [--stats] -- <command...>
+  acp-quota-shield run [--strong] [--spill-dir <dir>] [--stats-file <file>] [--bot-id <id>] [--stats] (-- <command...> | --shell-b64 <base64>)
       Run a command, compress stdout/stderr with Quota Shield, and preserve exit code.
 
   acp-quota-shield hook [--strong] [--spill-dir <dir>] [--stats-file <file>]
       Drop-in PostToolUse hook for Claude Code (reads hook JSON from stdin).
+
+  acp-quota-shield pre-hook [--client agy|codex|auto] [--strong | --no-strong] [--spill-dir <dir>] [--stats-file <file>] [--shell <path>] [--decision <allow|ask|none>]
+      Drop-in PreToolUse command-rewriting hook for Antigravity (hooks.json) and Codex (.codex/hooks.json).
 
   acp-quota-shield mcp [--strong | --no-strong] [--spill-dir <dir>] [--stats-file <file>] [--no-exec]
       Start the Quota Shield MCP stdio server (for Codex CLI, Claude Code, OpenCode, Cline, Cursor).
@@ -124,18 +128,41 @@ async function cmdSlim(argv) {
 
 async function cmdRun(argv) {
   const dashIdx = argv.indexOf('--');
-  const flagPart = dashIdx >= 0 ? argv.slice(0, dashIdx) : [];
-  const cmdPart = dashIdx >= 0 ? argv.slice(dashIdx + 1) : argv;
-  const { flags } = parseFlags(flagPart);
-  if (!cmdPart.length) {
-    process.stderr.write('Error: provide a command after `--` (example: acp-quota-shield run --strong -- npm test)\n');
+  const flagPart = dashIdx >= 0 ? argv.slice(0, dashIdx) : argv;
+  const cmdPart = dashIdx >= 0 ? argv.slice(dashIdx + 1) : [];
+  const { flags, rest } = parseFlags(flagPart);
+  const shellB64 = typeof flags['shell-b64'] === 'string' && flags['shell-b64'] ? flags['shell-b64'] : null;
+  const execArgs = cmdPart.length ? cmdPart : rest;
+  if (!shellB64 && !execArgs.length) {
+    process.stderr.write('Error: provide a command after `--` or via `--shell-b64` (example: acp-quota-shield run --strong -- npm test)\n');
     process.exit(2);
   }
   const strong = Boolean(flags.strong);
   const spillDir = strong ? defaultSpillDir(flags) : null;
+  const botId = typeof flags['bot-id'] === 'string' && flags['bot-id'] ? flags['bot-id'] : 'run';
   const slimmer = new Slimmer({ dir: spillDir, file: typeof flags['stats-file'] === 'string' ? flags['stats-file'] : null });
 
-  const child = spawn(cmdPart[0], cmdPart.slice(1), { stdio: ['inherit', 'pipe', 'pipe'] });
+  let child;
+  let commandStr;
+  if (shellB64) {
+    try {
+      commandStr = Buffer.from(shellB64, 'base64').toString('utf8');
+    } catch {
+      process.stderr.write('Error: invalid base64 value for --shell-b64\n');
+      process.exit(2);
+    }
+    const shellPath =
+      typeof flags.shell === 'string' && flags.shell
+        ? flags.shell
+        : process.platform === 'win32'
+          ? process.env.ComSpec || 'cmd.exe'
+          : process.env.SHELL || '/bin/sh';
+    const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', commandStr] : ['-c', commandStr];
+    child = spawn(shellPath, shellArgs, { stdio: ['inherit', 'pipe', 'pipe'] });
+  } else {
+    commandStr = execArgs.join(' ');
+    child = spawn(execArgs[0], execArgs.slice(1), { stdio: ['inherit', 'pipe', 'pipe'] });
+  }
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
@@ -149,10 +176,9 @@ async function cmdRun(argv) {
     child.once('close', (c) => resolve(c ?? 1));
   });
 
-  const commandStr = cmdPart.join(' ');
   const res = slimmer.apply(
-    { tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: { stdout, stderr }, session_id: 'run' },
-    { botId: 'run', strong },
+    { tool_name: 'Bash', tool_input: { command: commandStr }, tool_response: { stdout, stderr }, session_id: botId },
+    { botId, strong },
   );
   slimmer.flush();
 
@@ -167,6 +193,28 @@ async function cmdRun(argv) {
     process.stderr.write(`[quota-shield] ${before} -> ${before - saved} chars (saved ${saved}, ${pct}%)\n`);
   }
   process.exit(code);
+}
+
+async function cmdPreHook(argv) {
+  const { flags } = parseFlags(argv);
+  const raw = (await readStdin()).trim();
+  if (!raw) return;
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    // Fail-open on malformed stdin so the host agent loop is never disrupted.
+    process.stdout.write('{}\n');
+    return;
+  }
+  const client = typeof flags.client === 'string' && flags.client ? flags.client : 'auto';
+  const strong = flags.strong !== false;
+  const spillDir = typeof flags['spill-dir'] === 'string' && flags['spill-dir'] ? path.resolve(flags['spill-dir']) : null;
+  const statsFile = typeof flags['stats-file'] === 'string' && flags['stats-file'] ? path.resolve(flags['stats-file']) : null;
+  const shell = typeof flags.shell === 'string' && flags.shell ? flags.shell : null;
+  const decision = flags.decision === 'none' || flags.decision === false ? '' : typeof flags.decision === 'string' ? flags.decision : 'allow';
+  const reply = handlePreToolUse(payload, { client, strong, spillDir, statsFile, shell, decision });
+  if (reply !== null) process.stdout.write(JSON.stringify(reply) + '\n');
 }
 
 async function cmdHook(argv) {
@@ -328,6 +376,8 @@ if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
   await cmdRun(rest);
 } else if (cmd === 'hook') {
   await cmdHook(rest);
+} else if (cmd === 'pre-hook') {
+  await cmdPreHook(rest);
 } else if (cmd === 'mcp') {
   cmdMcp(rest);
 } else if (cmd === 'mcp-bridge') {
