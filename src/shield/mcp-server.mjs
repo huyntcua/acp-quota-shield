@@ -64,7 +64,7 @@ export const SHIELD_MCP_TOOLS = [
   },
   {
     name: 'shield_stats',
-    description: 'Return cumulative Quota Shield character and estimated token savings across strategies.',
+    description: 'Return cumulative character savings and estimated tokens before compression, after compression, and saved.',
     inputSchema: {
       type: 'object',
       properties: {},

@@ -102,6 +102,8 @@ test('MCP stdio server: initialize, tools/list, shield_compress, shield_read, sh
     const statsRes = await rpc('tools/call', { name: 'shield_stats', arguments: {} });
     const stats = JSON.parse(statsRes.result.content[0].text);
     assert.ok(stats.saved > 10_000);
+    assert.equal(stats.tokensSaved, Math.round(stats.saved * 0.51));
+    assert.equal(stats.tokensBefore - stats.tokensAfter, stats.tokensSaved);
   } finally {
     rl.close();
     child.stdin.end();

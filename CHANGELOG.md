@@ -8,9 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Return Claude Code's documented `updatedToolOutput` field when the Bash hook replaces a tool result.
+- Apply the selected calendar-day filter to CLI savings reports and count streamed commands once.
 
 ### Added
 - Synthetic Claude Code hook benchmark with offline character totals and optional model-specific input estimates from Anthropic's token-counting endpoint.
+- Report estimated tokens before and after compression and tokens saved through CLI stats, MCP, and the bridge stats API.
 
 ## [1.2.0] - 2026-12-17
 

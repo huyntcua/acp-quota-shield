@@ -544,9 +544,9 @@ const addInto = (a, b) => {
 
 export function withTotals(c) {
   const saved = KINDS.reduce((s, k) => s + (c[k] || 0), 0);
-  const tokens = Math.round((c.tabs || 0) * TOKENS_PER_CHAR.tabs + (saved - (c.tabs || 0)) * TOKENS_PER_CHAR.other);
+  const tokensSaved = Math.round((c.tabs || 0) * TOKENS_PER_CHAR.tabs + (saved - (c.tabs || 0)) * TOKENS_PER_CHAR.other);
   const tokensBefore = Math.round((c.tabsBefore || 0) * TOKENS_PER_CHAR.tabs + ((c.before || 0) - (c.tabsBefore || 0)) * TOKENS_PER_CHAR.other);
-  return { ...c, saved, tokens, tokensBefore };
+  return { ...c, saved, tokens: tokensSaved, tokensBefore, tokensAfter: tokensBefore - tokensSaved, tokensSaved };
 }
 
 class SlimStats {
@@ -725,7 +725,7 @@ export class Slimmer {
     return this.stats.report(range);
   }
 
-  apply(input, { botId = null, strong = false } = {}) {
+  apply(input, { botId = null, strong = false, recordStats = true } = {}) {
     const name = String(input?.tool_name || '');
     const r = input?.tool_response;
     if (r == null || name.startsWith(TEAM_PREFIX)) return null;
@@ -806,7 +806,7 @@ export class Slimmer {
     const saved = KINDS.reduce((s, k) => s + by[k], 0);
 
     const hit = saved >= MIN_SAVE;
-    this.stats.add(botId, hit ? { n: 1, hit: 1, before, ...acc } : { n: 1, before, tabsBefore: acc.tabsBefore });
+    if (recordStats) this.stats.add(botId, hit ? { n: 1, hit: 1, before, ...acc } : { n: 1, before, tabsBefore: acc.tabsBefore });
     return hit ? { output, saved, before, by } : null;
   }
 }

@@ -116,22 +116,31 @@ test('CLI slim & run: activate streaming compressor above --stream-threshold and
     assert.ok(slimOut.includes('FatalBuildError: target failed'));
     assert.ok(slimOut.length < bigInput.length * 0.25);
 
-    const runCmd = `node -e "for (let i = 0; i < 400; i++) console.log('2026-12-17T00:00:00Z INFO step ' + i + ' passed'); console.log('ERROR: build aborted'); process.exitCode = 2;"`;
+    const runInput = Array.from({ length: 400 }, (_, i) => `2026-12-17T00:00:00Z INFO step ${i} passed\n`).join('') + 'ERROR: build aborted\n';
+    const warning = 'Build aborted. See output for details.\n';
+    const runCmd = `node -e "for (let i = 0; i < 400; i++) console.log('2026-12-17T00:00:00Z INFO step ' + i + ' passed'); console.log('ERROR: build aborted'); console.error('${warning.trimEnd()}'); process.exitCode = 2;"`;
     let code = 0;
     let runOut = '';
     try {
       runOut = execFileSync(
         process.execPath,
-        [CLI, 'run', '--strong', '--stream-threshold', '4096', '--spill-dir', spillDir, '--shell-b64', Buffer.from(runCmd).toString('base64')],
-        { encoding: 'utf8' },
+        [CLI, 'run', '--strong', '--stream-threshold', '4096', '--spill-dir', spillDir, '--stats-file', statsFile, '--bot-id', 'stream-test', '--shell-b64', Buffer.from(runCmd).toString('base64')],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
       );
     } catch (err) {
       code = err.status;
       runOut = String(err.stdout || '');
+      assert.equal(err.stderr, warning);
     }
     assert.equal(code, 2);
     assert.ok(runOut.includes('streamed'));
     assert.ok(runOut.includes('ERROR: build aborted'));
+    const report = JSON.parse(execFileSync(process.execPath, [CLI, 'stats', '--file', statsFile], { encoding: 'utf8' }));
+    const stats = report.byBot['stream-test'];
+    assert.equal(stats.n, 1);
+    assert.equal(stats.before, runInput.length + warning.length);
+    assert.equal(stats.saved, runInput.length - runOut.length);
+    assert.equal(stats.tokensSaved, Math.round(stats.saved * 0.51));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
