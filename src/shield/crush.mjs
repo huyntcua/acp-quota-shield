@@ -915,6 +915,8 @@ const BULK = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm
 const HUNKS_PER_FILE = 12;
 const DIFF_LINES = 600;
 const DIFF_TIGHT = 8000;
+const DIFF_METADATA = /^ [ \t]*(?:\/\/|#|\/\*+|\*)[ \t]*[\w-][\w -]{0,39}:[ \t]+\S/;
+const DIFF_METADATA_LIMIT = 4;
 
 function crushDiff(text) {
   const lines = text.split('\n');
@@ -937,21 +939,28 @@ function crushDiff(text) {
   const hasHeader = hasGit || (hasMinus && hasPlus);
   if (!hasHeader || hunks < 1) return null;
   if (hunks === 1 && !hasBulk && text.length < 1500) return null;
-  const first = diffBody(lines, 1);
+  const metadata = new Map();
+  for (const line of lines) {
+    if (line.length > 128 || !DIFF_METADATA.test(line)) continue;
+    const key = line.trim();
+    metadata.set(key, !metadata.has(key));
+  }
+  const first = diffBody(lines, 1, metadata);
   if (first.body.length > DIFF_TIGHT || first.body.length > text.length * 0.65) {
-    const tight = diffBody(lines, 0);
+    const tight = diffBody(lines, 0, metadata);
     if (tight.body.length < first.body.length) return tight;
   }
   return first;
 }
 
-function diffBody(lines, ctx) {
+function diffBody(lines, ctx, metadata) {
   const out = [];
   let kept = 0;
   let file = null;
   let skipped = 0;
   let bulky = 0;
   let sameHdr = 0;
+  let retainedMetadata = 0;
   const closeFile = () => {
     if (!file) return;
     if (file.bulkHunks) out.push(`[lock/generated file: ${plural(file.bulkHunks, 'hunk')}, +${file.add} −${file.del} lines not shown]`);
@@ -970,7 +979,9 @@ function diffBody(lines, ctx) {
       if (l.startsWith('diff --git ')) {
         open(l.slice(l.lastIndexOf(' b/') + 3));
         file.git = true;
-      } else if (l.startsWith('+++ ') && !file) open(l.slice(4).replace(/^b\//, ''));
+      } else if (l.startsWith('+++ ') && (!file || (!file.git && lines[i - 1]?.startsWith('--- ')))) {
+        open(l.slice(4).replace(/^b\//, ''));
+      }
 
       const same = file?.git && (l === `--- a/${file.path}` || l === `+++ b/${file.path}`);
       if (same) sameHdr++;
@@ -1008,10 +1019,18 @@ function diffBody(lines, ctx) {
     }
     out.push(clip(l));
 
+    const isAdjacent = (k) => ctx && (changed[k - 1] || changed[k + 1]);
+    const extra = metadata.size && file.path && !file.retainedMetadata && retainedMetadata < DIFF_METADATA_LIMIT
+      ? body.findIndex((line, k) => line.length <= 128 && !changed[k] && !isAdjacent(k) && metadata.get(line.trim()))
+      : -1;
+    if (extra !== -1) {
+      file.retainedMetadata = true;
+      retainedMetadata++;
+    }
     let gap = 0;
     let any = false;
     body.forEach((b, k) => {
-      if (changed[k] || (ctx && (changed[k - 1] || changed[k + 1]))) {
+      if (changed[k] || isAdjacent(k) || k === extra) {
         if (gap && any) out.push(` [… ${plural(gap, 'unchanged line')}]`);
         gap = 0;
         any = true;
@@ -1021,7 +1040,7 @@ function diffBody(lines, ctx) {
     });
   }
   closeFile();
-  const what = `diff with unchanged context ${ctx ? 'trimmed to 1 line' : 'lines dropped (large diff; the "@@" lines still give the position)'}${sameHdr ? ', the "---" / "+++" lines that only repeat the path of the "diff --git" line dropped' : ''}${skipped ? `, ${plural(skipped, 'hunk')} summarized (${bulky ? 'lock/generated files, and ' : ''}hunks beyond the first ${HUNKS_PER_FILE} of a file)` : ''}; every other added/removed line kept`;
+  const what = `diff with unchanged context ${ctx ? 'trimmed to 1 line' : 'lines dropped (large diff; the "@@" lines still give the position)'}${retainedMetadata ? ', selected metadata comments kept in their hunks' : ''}${sameHdr ? ', the "---" / "+++" lines that only repeat the path of the "diff --git" line dropped' : ''}${skipped ? `, ${plural(skipped, 'hunk')} summarized (${bulky ? 'lock/generated files, and ' : ''}hunks beyond the first ${HUNKS_PER_FILE} of a file)` : ''}; every other added/removed line kept`;
   return { kind: 'diff', lossy: true, allChangesKept: skipped === 0, what, body: out.join('\n') };
 }
 
