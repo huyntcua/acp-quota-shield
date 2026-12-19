@@ -208,6 +208,29 @@ test('crush: handles single-hunk lockfile diffs and context-heavy medium diffs w
   }
 });
 
+test('crush: bounds retained diff metadata and skips repeated or long comments', () => {
+  const diff = Array.from({ length: 7 }, (_, i) => [
+    `--- a/src/worker-${i}.js`,
+    `+++ b/src/worker-${i}.js`,
+    '@@ -1,8 +1,8 @@',
+    ' // Category: worker',
+    ` // Oversized: ${String(i).repeat(150)}`,
+    ` // Owner: queue-${i}`,
+    ` // Rollout: wave-${i}`,
+    ` const fallback = loadFallbackPolicy(context, defaults, entry${i});`,
+    '- enableLegacyDispatch();',
+    '+ enableQueuedDispatch();',
+    ` const state = restorePreviousStateFromStorage(context, entry${i});`,
+    ' finishDispatch();',
+  ].join('\n')).join('\n');
+  const result = crush(diff, { command: 'git diff', tool: 'Bash' });
+  assert.equal(result.kind, 'diff');
+  assert.equal(result.allChangesKept, true);
+  assert.doesNotMatch(result.body, /Category:|Oversized:|Rollout:/);
+  assert.deepEqual(result.body.match(/Owner: queue-\d/g), [0, 1, 2, 3].map(i => `Owner: queue-${i}`));
+  assert.equal(result.body.match(/^\+ enableQueuedDispatch\(\);$/gm).length, 7);
+});
+
 test('crush: parses borderless and dashed SQL query tables and keeps outlier rows', () => {
   // Borderless pipe-separated SQL output (e.g., JDBC / sqlplus formatted dump)
   const borderlessSql = [

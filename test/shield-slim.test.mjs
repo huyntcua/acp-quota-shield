@@ -163,7 +163,8 @@ test('Quota Shield strong: compresses medium context-heavy git diff and single-f
       `index 1234567..89abcde 100644`,
       `--- a/src/mod_${i}.mjs`,
       `+++ b/src/mod_${i}.mjs`,
-      `@@ -20,10 +20,10 @@ export function run_${i}() {`,
+      `@@ -20,11 +20,11 @@ export function run_${i}() {`,
+      `   // Support queue: routing-${i}`,
       ...Array.from({ length: 4 }, (_, k) => `   const ctxBefore_${i}_${k} = readRuntimeOption('flag_${k}', state);`),
       `-  const mode = 'legacy_${i}';`,
       `+  const mode = 'strict_${i}';`,
@@ -175,10 +176,17 @@ test('Quota Shield strong: compresses medium context-heavy git diff and single-f
       { botId: 'b-diff', strong: true },
     );
     assert.ok(resDiff && resDiff.saved > 1000, 'Context-heavy medium diff after sed -i should compress');
-    for (let i = 0; i < 4; i++) {
-      assert.ok(resDiff.output.includes(`-  const mode = 'legacy_${i}';`));
-      assert.ok(resDiff.output.includes(`+  const mode = 'strict_${i}';`));
+    const files = resDiff.output.split('\ndiff --git ').slice(1);
+    assert.equal(files.length, 4);
+    for (const [i, file] of files.entries()) {
+      assert.ok(file.startsWith(`a/src/mod_${i}.mjs b/src/mod_${i}.mjs`));
+      assert.ok(file.includes(`   // Support queue: routing-${i}`));
+      assert.ok(file.includes(`-  const mode = 'legacy_${i}';`));
+      assert.ok(file.includes(`+  const mode = 'strict_${i}';`));
     }
+    const spill = resDiff.output.match(/Full output \([^)]*\): ([^\]\n]+\.txt)/);
+    assert.ok(spill);
+    assert.equal(fs.readFileSync(spill[1], 'utf8'), diff);
 
     const singleGrep = Array.from({ length: 70 }, (_, i) => `${(i + 1) * 15}:  const result_${i} = computeWidget(payload_${i}, config);`).join('\n');
     const resGrep = slimmer.apply(
