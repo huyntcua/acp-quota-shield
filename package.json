@@ -62,10 +62,11 @@
   ],
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
+    "test:summary": "node --test --test-reporter=./benchmarks/concise-test-reporter.mjs \"test/*.test.mjs\"",
     "bench": "node benchmarks/run.mjs",
     "bench:check": "node benchmarks/run.mjs --check",
     "bench:claude": "node benchmarks/claude-hook.mjs",
-    "check:syntax": "node --check bin/acp-quota-shield.mjs src/index.mjs src/shield/*.mjs src/bridge/*.mjs benchmarks/run.mjs && node --check benchmarks/claude-hook.mjs"
+    "check:syntax": "node --check bin/acp-quota-shield.mjs src/index.mjs src/shield/*.mjs src/bridge/*.mjs benchmarks/run.mjs && node --check benchmarks/claude-hook.mjs && node --check benchmarks/concise-test-reporter.mjs"
   },
   "dependencies": {}
 }

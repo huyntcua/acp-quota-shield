@@ -50,3 +50,17 @@ Omit `--pretty` to get JSON with `total` and `byBot` sections. Each section's co
 The CLI defaults to `--range all` for all retained data. The `24h`, `7d`, and `30d` options use local calendar days and include today. Since the file stores one bucket per day, `24h` selects today.
 
 The estimate uses 0.6 tokens per character for browser tab context and 0.51 for other tool text. The totals cover the text Quota Shield records. Provider token usage, prompt caching, and subsequent recall calls are outside the estimate. If the report is empty, check that the producer and reader use the same path, that the parent directory exists, and that a supported tool ran after collection was enabled.
+
+## Keep test output short at the source
+
+Run `npm run test:summary` in the Quota Shield checkout to see the suite status, counts, and up to three failure messages. To keep the complete TAP report for follow-up, write it to a separate file from the same run:
+
+```sh
+mkdir -p tmp
+node --test \
+  --test-reporter=./benchmarks/concise-test-reporter.mjs --test-reporter-destination=stdout \
+  --test-reporter=tap --test-reporter-destination=tmp/quota-shield-test.tap \
+  'test/*.test.mjs'
+```
+
+Node preserves the test exit code. Search the TAP report for a failing test name or diagnostic when you need more detail. The reporter controls how much text the test runner returns to the agent. To measure its impact on model input, compare complete sessions and include any follow-up reads.
